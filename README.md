@@ -52,6 +52,12 @@ flask --app app seed-demo
 
 The demo credentials are maintained for the presentation environment and should not be reused in production.
 
+Create a second independent demo profile with a different dataset:
+
+```bash
+flask --app app seed-demo-secondary
+```
+
 ## REST API
 
 Authenticated JSON endpoints are available at:
