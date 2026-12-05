@@ -2,7 +2,7 @@ from flask import flash, g, redirect, render_template, request, session, url_for
 
 from ..auth.decorators import login_required
 from ..extensions import db
-from ..models import Account, Bill, Category, Transaction
+from ..models import Bill
 from ..services.finance import account_today, parse_amount, parse_date
 
 
@@ -70,8 +70,6 @@ def register(app):
         return render_template(
             "bills.html",
             bills=Bill.query.filter_by(user_id=user_id).order_by(Bill.due_date).all(),
-            categories=sorted({item.name for item in Category.query.filter_by(user_id=user_id)} | {item.category for item in Transaction.query.filter_by(user_id=user_id)}),
-            accounts=sorted({item.name for item in Account.query.filter_by(user_id=user_id)} | {item.account for item in Transaction.query.filter_by(user_id=user_id)}),
             today=account_today(g.current_user.timezone),
         )
 

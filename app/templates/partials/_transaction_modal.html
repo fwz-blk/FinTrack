@@ -1,11 +1,11 @@
 <div class="modal-backdrop" data-modal-backdrop>
-  <form class="modal" method="post" action="{{ url_for('transactions') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <form class="modal" method="post" enctype="multipart/form-data" action="{{ url_for('transactions') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="modal-head"><h3>Add Transaction</h3><button type="button" class="modal-close" data-close-modal>×</button></div>
     <div class="type-toggle"><button type="button" data-transaction-type="income">↓ &nbsp; Income</button><button type="button" class="selected expense" data-transaction-type="expense">↑ &nbsp; Expense</button></div>
     <input type="hidden" name="transaction_type" value="expense">
     <div class="field-wrap"><label for="amount">Amount</label><input id="amount" name="amount" class="field" type="number" min="0.01" step="0.01" placeholder="0.00" required><small class="field-error"></small></div>
-    <div class="field-wrap"><label for="category">Category</label><select id="category" name="category" class="field" required><option value="">Select category</option>{% for category in categories %}<option>{{ category }}</option>{% endfor %}</select></div>
-    <div class="field-wrap"><label for="account">Account</label><select id="account" name="account" class="field" required><option value="">Select account</option>{% for account in accounts %}<option>{{ account }}</option>{% endfor %}</select></div>
+    <div class="field-wrap"><label for="category">Category</label><input id="category" name="category" class="field" list="modal-category-options" maxlength="80" placeholder="Select or enter category" required><datalist id="modal-category-options">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist></div>
+    <div class="field-wrap"><label for="account">Account</label><input id="account" name="account" class="field" list="modal-account-options" maxlength="80" placeholder="Select or enter account" required><datalist id="modal-account-options">{% for account in accounts %}<option value="{{ account }}">{% endfor %}</datalist></div>
     <div class="field-wrap"><label for="date">Date</label><input id="date" name="date" class="field" type="date" value="{{ today.isoformat() }}" required></div>
     <div class="field-wrap"><label for="note">Note (optional)</label><input id="note" name="note" class="field" placeholder="Add a note"></div>
     <div class="field-wrap"><label><input type="checkbox" name="recurring"> Recurring transaction</label></div>

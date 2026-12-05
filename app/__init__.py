@@ -7,6 +7,7 @@ from flask import Flask, g, jsonify, render_template, session
 from sqlalchemy import text
 from .extensions import csrf, db, limiter, migrate
 from .services.finance import account_today, money
+from .services.transactions import transaction_choices
 
 
 def create_app(test_config=None):
@@ -95,6 +96,7 @@ def create_app(test_config=None):
         user = g.get("current_user")
         currency = user.currency if user else "USD"
         return {
+            **(transaction_choices(user.id) if user else {}),
             "today": account_today(user.timezone if user else "UTC"),
             "money": lambda amount: money(amount, currency),
             "implemented_pages": {

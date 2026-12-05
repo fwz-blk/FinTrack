@@ -6,28 +6,6 @@
     document.documentElement.classList.remove("dark-mode");
   }
 
-  const transactionRows = document.querySelectorAll("[data-transaction-id]");
-  if (transactionRows.length) {
-    const query = new URLSearchParams(window.location.search);
-    fetch(`/api/v1/transactions?${query.toString()}`, { headers: { Accept: "application/json" } })
-      .then((response) => response.ok ? response.json() : null)
-      .then((payload) => {
-        if (!payload || !Array.isArray(payload.data)) return;
-        const byId = new Map(payload.data.map((item) => [String(item.id), item]));
-        transactionRows.forEach((row) => {
-          const item = byId.get(row.dataset.transactionId);
-          if (!item) return;
-          const cells = row.querySelectorAll("td");
-          cells[2].textContent = item.date;
-          cells[3].textContent = item.category;
-          cells[4].textContent = item.account;
-          cells[5].textContent = item.note || "—";
-          cells[6].textContent = item.amount_display;
-        });
-      })
-      .catch((error) => console.error("Transactions API request failed", error));
-  }
-
   ["budgets", "goals", "bills"].forEach((resource) => {
     const cards = document.querySelectorAll(`[data-api-resource="${resource}"]`);
     if (!cards.length) return;
@@ -84,10 +62,11 @@
     if (event.target.matches("[data-loading]")) return;
     const transactionType = event.target.closest("[data-transaction-type]");
     if (transactionType) {
-      const typeInput = document.querySelector("[name='transaction_type']");
+      const form = transactionType.form;
+      const typeInput = form.elements.transaction_type;
       const selectedType = transactionType.dataset.transactionType;
       if (typeInput) typeInput.value = selectedType;
-      document.querySelectorAll("[data-transaction-type]").forEach((button) => {
+      form.querySelectorAll("[data-transaction-type]").forEach((button) => {
         const isSelected = button.dataset.transactionType === selectedType;
         button.classList.toggle("selected", isSelected);
         button.classList.toggle("income", isSelected && selectedType === "income");

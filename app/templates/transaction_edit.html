@@ -4,6 +4,7 @@
 {% block page_title %}Edit Transaction{% endblock %}
 {% block content %}
 <section class="content"><div class="page-head"><div><h2>Edit transaction</h2><p>Update this transaction safely</p></div><a class="btn outline" href="{{ url_for('transactions') }}">Back</a></div>
+{% with messages = get_flashed_messages() %}{% if messages %}<p class="form-message">{{ messages[0] }}</p>{% endif %}{% endwith %}
 <form class="card" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="type-toggle"><button type="button" data-transaction-type="income" class="{% if transaction.transaction_type == 'income' %}selected income{% endif %}">↓ Income</button><button type="button" data-transaction-type="expense" class="{% if transaction.transaction_type == 'expense' %}selected expense{% endif %}">↑ Expense</button></div>
   <input type="hidden" name="transaction_type" value="{{ transaction.transaction_type }}">
@@ -14,6 +15,12 @@
   <div class="field-wrap"><label>Note</label><input class="field" name="note" value="{{ transaction.note or '' }}"></div>
   <div class="field-wrap"><label><input type="checkbox" name="recurring" {% if transaction.recurring %}checked{% endif %}> Recurring transaction</label></div>
   <div class="field-wrap"><label>Replace receipt</label><input name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"></div>
+  {% if transaction.attachment_filename %}
+  <div class="field-wrap">
+    <a href="{{ url_for('transaction_attachment', transaction_id=transaction.id) }}">Download receipt</a>
+    <label><input name="remove_receipt" type="checkbox"> Remove receipt</label>
+  </div>
+  {% endif %}
   <button class="btn" type="submit">Save changes</button>
 </form></section>
 {% endblock %}

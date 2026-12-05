@@ -284,8 +284,8 @@ def test_reports_are_filtered_exportable_printable_and_user_scoped(client, app):
     )
     response = client.get("/reports?filter=current_month")
     assert response.status_code == 200
-    assert b"Food" in response.data
-    assert b"Salary" not in response.data
+    assert b"<b>Food</b>" in response.data
+    assert b"<b>Salary</b>" not in response.data
     assert b"Income $500.00" in response.data
     response = client.get("/reports/export.csv?filter=current_month")
     assert response.status_code == 200
@@ -302,8 +302,8 @@ def test_reports_are_filtered_exportable_printable_and_user_scoped(client, app):
     register_user(client, name="Other User", email="other-reports@example.com")
     response = client.get("/reports?filter=current_month")
     assert response.status_code == 200
-    assert b"Food" not in response.data
-    assert b"Salary" not in response.data
+    assert b"<b>Food</b>" not in response.data
+    assert b"<b>Salary</b>" not in response.data
 
 
 def test_settings_persist_security_export_and_data_controls(client, app):
@@ -472,3 +472,94 @@ def test_finance_rules_agree_across_forms_api_and_exports(client, monkeypatch):
     for path in ("/dashboard", "/reports"):
         assert client.get(f"{path}?start=2027-01-01").status_code == 400
         assert client.get(f"/api/v1{path}?start=2027-01-01").status_code == 422
+
+
+def test_transaction_csv_round_trip_and_shared_choices(client, app):
+    register_user(client)
+    fields = {
+        "transaction_type": "expense", "amount": "15.25", "date": date.today().isoformat(),
+        "category": "Groceries", "account": "Checking", "note": "Weekly shop", "recurring": "on",
+    }
+    assert client.post("/transactions", data=fields).status_code == 302
+    filtered = "/transactions?search=Weekly&min_amount=15"
+    transaction = client.get(f"/api/v1{filtered}").json["data"][0]
+    item_id = transaction["id"]
+    assert transaction["recurring"] is True
+    assert b'Weekly shop' in client.get(filtered).data
+    assert client.get(f"/api/v1{filtered}&max_amount=10").status_code == 422
+
+    dashboard = client.get("/dashboard").get_data(as_text=True)
+    assert '<datalist id="modal-category-options"><option value="Groceries">' in dashboard
+    assert '<datalist id="modal-account-options"><option value="Checking">' in dashboard
+    assert client.post(f"/transactions/{item_id}/edit", data={**fields, "note": ""}).status_code == 302
+    detail = f"/api/v1/transactions/{item_id}"
+    assert client.get(detail).json["data"]["note"] is None
+    assert client.put(detail, json={"amount": "20", "category": " "}).status_code == 422
+    assert client.get(detail).json["data"]["amount"] == "15.25"
+
+    export = client.get("/transactions/export?min_amount=15").data
+    assert b",True,USD" in export
+    response = client.post(
+        "/transactions/bulk-delete",
+        data={"transaction_ids": [str(item_id), str(item_id), "missing", "9999"]},
+        follow_redirects=True,
+    )
+    assert b"1 transaction(s) deleted" in response.data
+    for _ in range(2):
+        assert client.post(
+            "/transactions/import",
+            data={"file": (io.BytesIO(export), "transactions.csv")},
+        ).status_code == 302
+    items = client.get("/api/v1/transactions").json["data"]
+    assert len(items) == 1
+    assert items[0]["recurring"] is True
+
+
+def test_transaction_receipts_are_isolated_and_cleaned_up(client, app, tmp_path, monkeypatch):
+    from werkzeug.datastructures import FileStorage
+
+    upload_root = tmp_path / "receipts"
+    app.config["TRANSACTION_UPLOAD_ROOT"] = upload_root
+    register_user(client)
+    fields = {
+        "transaction_type": "expense", "amount": "10", "date": date.today().isoformat(),
+        "category": "Food", "account": "Bank",
+    }
+    for content in (b"receipt one", b"receipt two"):
+        assert client.post(
+            "/transactions", data={**fields, "attachment": (io.BytesIO(content), "receipt.pdf")}
+        ).status_code == 302
+    second, first = client.get("/api/v1/transactions").json["data"]
+    first_url = f"/transactions/{first['id']}/attachment"
+    second_url = f"/transactions/{second['id']}/attachment"
+    assert client.get(first_url).data == b"receipt one"
+    assert client.get(second_url).data == b"receipt two"
+    files = set(upload_root.glob("*/*"))
+    assert len(files) == 2
+
+    def failed_upload(self, destination):
+        destination.write_bytes(b"partial")
+        raise OSError("simulated upload failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileStorage, "save", failed_upload)
+        response = client.post(
+            f"/transactions/{first['id']}/edit",
+            data={**fields, "amount": "20", "attachment": (io.BytesIO(b"replacement"), "receipt.pdf")},
+            follow_redirects=True,
+        )
+        assert b"Your transaction was not changed." in response.data
+    assert set(upload_root.glob("*/*")) == files
+    assert client.get(first_url).data == b"receipt one"
+    assert client.get(f"/api/v1/transactions/{first['id']}").json["data"]["amount"] == "10.00"
+
+    client.post(
+        f"/transactions/{first['id']}/edit",
+        data={**fields, "attachment": (io.BytesIO(b"replacement"), "receipt.pdf")},
+    )
+    assert len(set(upload_root.glob("*/*")) & files) == 1
+    assert client.get(first_url).data == b"replacement"
+    client.post(f"/transactions/{first['id']}/edit", data={**fields, "remove_receipt": "on"})
+    assert client.get(first_url).status_code == 404
+    assert client.delete(f"/api/v1/transactions/{second['id']}").status_code == 200
+    assert list(upload_root.glob("*/*")) == []

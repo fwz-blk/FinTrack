@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 from flask import Blueprint, jsonify, render_template, request, session
-from sqlalchemy import or_
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..extensions import db
@@ -10,6 +9,9 @@ from ..services.bills import generate_due_transactions
 from ..services.dashboard import calculate_dashboard
 from ..services.finance import account_today, custom_dates, parse_amount, parse_date, preferences_values
 from ..services.reports import build_report
+from ..services.transactions import (
+    TransactionError, delete_transactions, save_transaction, transaction_query, transaction_values,
+)
 
 
 api = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -102,100 +104,39 @@ def authenticate_api():
 
 @api.get("/transactions")
 def list_transactions():
-    query = Transaction.query.filter_by(user_id=request.current_user.id)
-    if request.args.get("type") in {"income", "expense"}:
-        query = query.filter_by(transaction_type=request.args["type"])
-    if request.args.get("category"):
-        query = query.filter_by(category=request.args["category"])
-    if request.args.get("account"):
-        query = query.filter_by(account=request.args["account"])
-    if request.args.get("search"):
-        term = f"%{request.args['search']}%"
-        query = query.filter(
-            or_(
-                Transaction.note.ilike(term),
-                Transaction.category.ilike(term),
-                Transaction.account.ilike(term),
-            )
-        )
-    if request.args.get("date_from"):
-        transaction_date, error = _date(request.args["date_from"], "date_from")
-        if error:
-            return _response(errors=error, status=422)
-        query = query.filter(Transaction.date >= transaction_date)
-    if request.args.get("date_to"):
-        transaction_date, error = _date(request.args["date_to"], "date_to")
-        if error:
-            return _response(errors=error, status=422)
-        query = query.filter(Transaction.date <= transaction_date)
-    if request.args.get("min_amount"):
-        amount, error = _decimal(request.args["min_amount"], "min_amount", allow_zero=True)
-        if error:
-            return _response(errors=error, status=422)
-        query = query.filter(Transaction.amount >= amount)
-    if request.args.get("max_amount"):
-        amount, error = _decimal(request.args["max_amount"], "max_amount", allow_zero=True)
-        if error:
-            return _response(errors=error, status=422)
-        query = query.filter(Transaction.amount <= amount)
-    items = query.order_by(Transaction.date.desc(), Transaction.id.desc()).all()
-    return _response([_transaction_data(item) for item in items])
+    try:
+        query = transaction_query(request.current_user.id, request.args)
+    except TransactionError as error:
+        return _response(errors={error.field: str(error)}, status=422)
+    return _response([_transaction_data(item) for item in query])
 
 
 @api.post("/transactions")
 def create_transaction():
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    if error:
-        return _response(errors=error, status=422)
-    transaction_date, error = _date(data.get("date"), "date")
-    if error:
-        return _response(errors=error, status=422)
-    if data.get("type") not in {"income", "expense"}:
-        return _response(errors={"type": "Use income or expense."}, status=422)
-    if not data.get("category") or not data.get("account"):
-        return _response(errors={"category": "Category and account are required."}, status=422)
-    item = Transaction(
-        user_id=request.current_user.id,
-        transaction_type=data["type"],
-        amount=amount,
-        category=str(data["category"]).strip(),
-        account=str(data["account"]).strip(),
-        date=transaction_date,
-        note=data.get("note"),
-        recurring=bool(data.get("recurring", False)),
-    )
-    db.session.add(item)
-    db.session.commit()
+    try:
+        values = transaction_values(request.get_json(silent=True))
+    except TransactionError as error:
+        return _response(errors={error.field: str(error)}, status=422)
+    item = save_transaction(request.current_user.id, values)
     return _response(_transaction_data(item), status=201)
 
 
 @api.route("/transactions/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def transaction_detail(item_id):
-    item = Transaction.query.filter_by(id=item_id, user_id=request.current_user.id).first()
+    user_id = request.current_user.id
+    item = Transaction.query.filter_by(id=item_id, user_id=user_id).first()
     if item is None:
         return _response(errors={"resource": "Transaction not found."}, status=404)
     if request.method == "GET":
         return _response(_transaction_data(item))
     if request.method == "DELETE":
-        db.session.delete(item)
-        db.session.commit()
+        delete_transactions(user_id, [item_id])
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    if "amount" in data:
-        item.amount, error = _decimal(data["amount"], "amount")
-        if error:
-            return _response(errors=error, status=422)
-    if "date" in data:
-        item.date, error = _date(data["date"], "date")
-        if error:
-            return _response(errors=error, status=422)
-    if "type" in data and data["type"] not in {"income", "expense"}:
-        return _response(errors={"type": "Use income or expense."}, status=422)
-    for key, attribute in (("type", "transaction_type"), ("category", "category"), ("account", "account"), ("note", "note"), ("recurring", "recurring")):
-        if key in data:
-            setattr(item, attribute, data[key])
-    db.session.commit()
+    try:
+        values = transaction_values(request.get_json(silent=True), existing=item)
+    except TransactionError as error:
+        return _response(errors={error.field: str(error)}, status=422)
+    save_transaction(user_id, values, transaction=item)
     return _response(_transaction_data(item))
 
 

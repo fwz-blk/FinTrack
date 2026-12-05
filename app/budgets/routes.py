@@ -4,7 +4,7 @@ from flask import flash, g, redirect, render_template, request, session, url_for
 
 from ..auth.decorators import login_required
 from ..extensions import db
-from ..models import Budget, Category, Transaction
+from ..models import Budget
 from ..services.finance import parse_amount
 from ..services.budgets import spent_for_budget
 from ..services.presenters import budget_row
@@ -55,11 +55,7 @@ def register(app):
         for budget in Budget.query.filter_by(user_id=user_id).order_by(Budget.id.desc()).all():
             spent, limit = spent_for_budget(budget, user_id)
             rows.append(budget_row(budget, spent, limit, g.current_user.currency))
-        categories = sorted(
-            {category.name for category in Category.query.filter_by(user_id=user_id)}
-            | {transaction.category for transaction in Transaction.query.filter_by(user_id=user_id)}
-        )
-        return render_template("budgets.html", budgets=rows, categories=categories)
+        return render_template("budgets.html", budgets=rows)
 
     @app.route("/budgets/<int:budget_id>/edit", methods=["GET", "POST"])
     @login_required
@@ -77,11 +73,7 @@ def register(app):
             flash("Budget updated.")
             return redirect(url_for("budgets"))
         user_id = session["user_id"]
-        categories = sorted(
-            {category.name for category in Category.query.filter_by(user_id=user_id)}
-            | {transaction.category for transaction in Transaction.query.filter_by(user_id=user_id)}
-        )
-        return render_template("budget_edit.html", budget=budget, categories=categories)
+        return render_template("budget_edit.html", budget=budget)
 
     @app.post("/budgets/<int:budget_id>/delete")
     @login_required
