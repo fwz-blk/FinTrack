@@ -5,7 +5,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..extensions import db
 from ..models import Bill, Budget, Goal, GoalContribution, Transaction, User
-from ..services.bills import generate_due_transactions
+from ..services.bills import advance_bill, bill_values, save_bill, set_bill_paid
 from ..services.dashboard import calculate_dashboard
 from ..services.finance import account_today, custom_dates, parse_amount, parse_date, preferences_values
 from ..services.reports import build_report
@@ -244,48 +244,54 @@ def goal_contribution(item_id):
 
 @api.get("/bills")
 def list_bills():
-    generate_due_transactions(request.current_user.id, account_today(request.current_user.timezone))
     return _response([_bill_data(item) for item in Bill.query.filter_by(user_id=request.current_user.id).order_by(Bill.due_date).all()])
 
 
 @api.post("/bills")
 def create_bill():
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    due_date, date_error = _date(data.get("due_date"), "due_date")
-    if error or date_error:
-        return _response(errors={**(error or {}), **(date_error or {})}, status=422)
-    required = {key: data.get(key) for key in ("name", "category", "account")}
-    if any(not value for value in required.values()):
-        return _response(errors={key: "Required." for key, value in required.items() if not value}, status=422)
-    item = Bill(user_id=request.current_user.id, amount=amount, due_date=due_date, name=data["name"], category=data["category"], account=data["account"], recurrence=data.get("recurrence", "monthly"))
-    db.session.add(item)
-    db.session.commit()
+    try:
+        item = save_bill(request.current_user.id, bill_values(request.get_json(silent=True)))
+    except ValueError as error:
+        return _response(errors={"bill": str(error)}, status=422)
     return _response(_bill_data(item), status=201)
 
 
 @api.route("/bills/<int:item_id>", methods=["PUT", "DELETE"])
 def bill_detail(item_id):
-    item = Bill.query.filter_by(id=item_id, user_id=request.current_user.id).first()
+    user_id = request.current_user.id
+    item = Bill.query.filter_by(id=item_id, user_id=user_id).first()
     if item is None:
         return _response(errors={"resource": "Bill not found."}, status=404)
     if request.method == "DELETE":
         db.session.delete(item)
         db.session.commit()
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    for key in ("name", "recurrence", "category", "account", "paid"):
-        if key in data:
-            setattr(item, key, data[key])
-    if "amount" in data:
-        item.amount, error = _decimal(data["amount"], "amount")
-        if error:
-            return _response(errors=error, status=422)
-    if "due_date" in data:
-        item.due_date, error = _date(data["due_date"], "due_date")
-        if error:
-            return _response(errors=error, status=422)
-    db.session.commit()
+    data = request.get_json(silent=True)
+    try:
+        values = bill_values(data, existing=item)
+        if "paid" in data:
+            if not isinstance(data["paid"], bool):
+                raise ValueError("Choose paid or unpaid.")
+            if values:
+                raise ValueError("Update bill details and payment status in separate requests.")
+            set_bill_paid(item, data["paid"])
+        else:
+            save_bill(user_id, values, bill=item)
+    except ValueError as error:
+        return _response(errors={"bill": str(error)}, status=422)
+    return _response(_bill_data(item))
+
+
+@api.post("/bills/<int:item_id>/advance")
+def advance_paid_bill(item_id):
+    item = Bill.query.filter_by(id=item_id, user_id=request.current_user.id).first()
+    if item is None:
+        return _response(errors={"resource": "Bill not found."}, status=404)
+    data = request.get_json(silent=True)
+    try:
+        advance_bill(item, parse_date(data.get("due_date") if isinstance(data, dict) else None))
+    except (ValueError, OverflowError) as error:
+        return _response(errors={"bill": str(error)}, status=422)
     return _response(_bill_data(item))
 
 

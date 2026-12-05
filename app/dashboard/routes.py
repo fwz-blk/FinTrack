@@ -1,7 +1,7 @@
 from flask import abort, g, render_template, request
 
 from ..auth.decorators import login_required
-from ..services.bills import generate_due_transactions, upcoming_bills
+from ..services.bills import upcoming_bills
 from ..services.dashboard import calculate_dashboard
 from ..services.finance import account_today, custom_dates
 
@@ -16,7 +16,6 @@ def register(app):
             abort(400, description=str(error))
         user = g.current_user
         today = account_today(user.timezone)
-        generate_due_transactions(user.id, today)
         dashboard = calculate_dashboard(
             user.id,
             currency=user.currency,

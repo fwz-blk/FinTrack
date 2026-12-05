@@ -27,7 +27,7 @@ from ..services.transactions import (
 )
 
 
-def _form_values(form):
+def _form_values(form, *, existing=None):
     return transaction_values({
         "type": form.get("transaction_type", "expense"),
         "amount": form.get("amount"),
@@ -36,7 +36,7 @@ def _form_values(form):
         "account": form.get("account"),
         "note": form.get("note"),
         "recurring": form.get("recurring") == "on",
-    })
+    }, existing=existing)
 
 
 def register(app):
@@ -89,7 +89,7 @@ def register(app):
         if request.method == "POST":
             try:
                 save_transaction(
-                    session["user_id"], _form_values(request.form), transaction=transaction,
+                    session["user_id"], _form_values(request.form, existing=transaction), transaction=transaction,
                     upload=request.files.get("attachment"),
                     remove_receipt=request.form.get("remove_receipt") == "on",
                 )

@@ -3,7 +3,8 @@ from flask import flash, g, redirect, render_template, request, session, url_for
 from ..auth.decorators import login_required
 from ..extensions import db
 from ..models import Bill
-from ..services.finance import account_today, parse_amount, parse_date
+from ..services.bills import advance_bill, bill_values, save_bill, set_bill_paid
+from ..services.finance import account_today, parse_date
 
 
 def register(app):
@@ -36,34 +37,10 @@ def register(app):
     def bills():
         if request.method == "POST":
             try:
-                amount = parse_amount(request.form.get("amount", ""))
-                due_date = parse_date(request.form.get("due_date", ""))
-            except ValueError:
-                flash("Enter a valid bill amount and due date.")
-                return redirect(url_for("bills"))
-            recurrence = request.form.get("recurrence", "monthly")
-            name = request.form.get("name", "").strip()
-            category = request.form.get("category", "").strip()
-            account = request.form.get("account", "").strip()
-            if not name or amount <= 0 or not category or not account:
-                flash("Complete all bill fields.")
-            elif recurrence not in {"weekly", "monthly", "yearly"}:
-                flash("Choose a valid recurrence.")
-            elif Bill.query.filter_by(user_id=session["user_id"], name=name).first():
-                flash("A bill with that name already exists.")
+                save_bill(session["user_id"], bill_values(request.form))
+            except ValueError as error:
+                flash(str(error))
             else:
-                db.session.add(
-                    Bill(
-                        user_id=session["user_id"],
-                        name=name,
-                        amount=amount,
-                        due_date=due_date,
-                        recurrence=recurrence,
-                        category=category,
-                        account=account,
-                    )
-                )
-                db.session.commit()
                 flash("Bill saved.")
             return redirect(url_for("bills"))
         user_id = session["user_id"]
@@ -77,9 +54,28 @@ def register(app):
     @login_required
     def toggle_bill_paid(bill_id):
         bill = Bill.query.filter_by(id=bill_id, user_id=session["user_id"]).first_or_404()
-        bill.paid = not bill.paid
-        db.session.commit()
-        flash("Bill status updated.")
+        try:
+            due_date = parse_date(request.form.get("due_date"))
+            state = request.form.get("paid")
+            if state not in ("true", "false"):
+                raise ValueError("Choose paid or unpaid.")
+            set_bill_paid(bill, state == "true", due_date)
+        except ValueError as error:
+            flash(str(error))
+        else:
+            flash("Bill status updated.")
+        return redirect(url_for("bills"))
+
+    @app.post("/bills/<int:bill_id>/advance")
+    @login_required
+    def advance_paid_bill(bill_id):
+        bill = Bill.query.filter_by(id=bill_id, user_id=session["user_id"]).first_or_404()
+        try:
+            advance_bill(bill, parse_date(request.form.get("due_date")))
+        except (ValueError, OverflowError) as error:
+            flash(str(error))
+        else:
+            flash("Next occurrence is ready.")
         return redirect(url_for("bills"))
 
     @app.post("/bills/<int:bill_id>/delete")

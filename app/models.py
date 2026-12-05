@@ -43,7 +43,10 @@ class User(db.Model):
 
 class Transaction(db.Model):
     __tablename__ = "transactions"
-    __table_args__ = (db.Index("ix_transactions_user_date", "user_id", "date"),)
+    __table_args__ = (
+        db.Index("ix_transactions_user_date", "user_id", "date"),
+        db.Index("uq_transactions_bill_date", "bill_id", "date", unique=True),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
@@ -112,6 +115,7 @@ class Bill(db.Model):
     name = db.Column(db.String(120), nullable=False)
     amount = db.Column(db.Numeric(10, 2), nullable=False)
     due_date = db.Column(db.Date, nullable=False)
+    anchor_day = db.Column(db.Integer)
     recurrence = db.Column(db.String(20), nullable=False, default="monthly")
     category = db.Column(db.String(80), nullable=False)
     account = db.Column(db.String(80), nullable=False)

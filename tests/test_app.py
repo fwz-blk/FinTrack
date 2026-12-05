@@ -383,32 +383,45 @@ def test_settings_can_permanently_delete_account(client, app):
     assert client.get("/settings").status_code == 302
 
 
-def test_bills_persist_show_overdue_and_generate_recurring_transactions(client, app):
+def test_bill_payments_are_explicit_repeatable_and_keep_the_recurrence_anchor(client, app):
     register_user(client, email="bills@example.com")
-    response = client.post(
-        "/bills",
-        data={
-            "name": "Rent",
-            "amount": "800",
-            "due_date": (date.today() - timedelta(days=1)).isoformat(),
-            "recurrence": "monthly",
-            "category": "Housing",
-            "account": "Bank",
-        },
-    )
-    assert response.status_code == 302
-    response = client.get("/bills")
-    assert response.status_code == 200
-    assert b"Overdue" in response.data
-    response = client.get("/dashboard")
-    assert response.status_code == 200
-    response = client.get("/dashboard")
-    assert response.status_code == 200
+    due = "2026-01-31"
+    assert client.post("/bills", data={
+        "name": "Rent", "amount": "800", "due_date": due,
+        "recurrence": "monthly", "category": "Housing", "account": "Bank",
+    }).status_code == 302
+    assert b"Overdue" in client.get("/bills").data
+    for page in ("/dashboard", "/reports", "/api/v1/bills"):
+        assert client.get(page).status_code == 200
     with app.app_context():
-        bill = Bill.query.one()
-        assert bill.paid is True
-        assert Transaction.query.filter_by(bill_id=bill.id).count() == 1
-        assert bill.due_date > date.today()
+        bill_id = Bill.query.one().id
+        assert Transaction.query.count() == 0
+
+    payment = f"/bills/{bill_id}/paid"
+    for _ in range(2):
+        assert client.post(payment, data={"due_date": due, "paid": "true"}).status_code == 302
+    with app.app_context():
+        assert Bill.query.one().paid
+        assert Transaction.query.one().bill_id == bill_id
+
+    detail = f"/api/v1/bills/{bill_id}"
+    assert client.put(detail, json={"paid": False}).json["data"]["paid"] is False
+    assert client.get("/api/v1/transactions").json["data"] == []
+    assert client.put(detail, json={"paid": True}).json["data"]["paid"] is True
+    assert client.post(f"{detail}/advance", json={"due_date": due}).json["data"]["due_date"] == "2026-02-28"
+    assert client.post(f"{detail}/advance", json={"due_date": due}).status_code == 422
+    assert client.put(detail, json={"paid": True}).json["data"]["paid"] is True
+    assert client.post(f"{detail}/advance", json={"due_date": "2026-02-28"}).json["data"]["due_date"] == "2026-03-31"
+    assert client.delete(detail).status_code == 200
+    items = client.get("/api/v1/transactions").json["data"]
+    assert len(items) == 2 and all(item["bill_id"] is None for item in items)
+
+
+def test_yearly_bill_retains_leap_day_anchor():
+    from app.services.bills import next_due_date
+
+    assert next_due_date(date(2024, 2, 29), "yearly", 29) == date(2025, 2, 28)
+    assert next_due_date(date(2027, 2, 28), "yearly", 29) == date(2028, 2, 29)
 
 
 def test_v1_api_is_json_authenticated_and_user_scoped(client, app):

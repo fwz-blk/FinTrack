@@ -8,7 +8,7 @@
     <div class="field-wrap"><label for="account">Account</label><input id="account" name="account" class="field" list="modal-account-options" maxlength="80" placeholder="Select or enter account" required><datalist id="modal-account-options">{% for account in accounts %}<option value="{{ account }}">{% endfor %}</datalist></div>
     <div class="field-wrap"><label for="date">Date</label><input id="date" name="date" class="field" type="date" value="{{ today.isoformat() }}" required></div>
     <div class="field-wrap"><label for="note">Note (optional)</label><input id="note" name="note" class="field" placeholder="Add a note"></div>
-    <div class="field-wrap"><label><input type="checkbox" name="recurring"> Recurring transaction</label></div>
+    <div class="field-wrap"><label><input type="checkbox" name="recurring"> Recurring label</label></div>
     <div class="field-wrap"><label for="attachment">Receipt (optional)</label><input id="attachment" name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"></div>
     <div class="modal-actions"><button type="button" class="btn outline" data-close-modal>Cancel</button><button type="submit" class="btn">✓ &nbsp; Save</button></div>
   </form>

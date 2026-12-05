@@ -6,7 +6,7 @@ from sqlalchemy import or_
 from werkzeug.utils import secure_filename
 
 from ..extensions import db
-from ..models import Account, Category, GoalContribution, Transaction
+from ..models import Account, Bill, Category, GoalContribution, Transaction
 from .finance import parse_amount, parse_date
 
 ALLOWED_EXTENSIONS = {"pdf", "png", "jpg", "jpeg", "webp"}
@@ -66,6 +66,9 @@ def transaction_values(data, *, existing=None):
                 value = value or None
         except ValueError as error:
             raise TransactionError(field, str(error)) from error
+        if existing is not None and existing.bill_id is not None and field in ("type", "date"):
+            if value != getattr(existing, attribute):
+                raise TransactionError(field, "The type and date are fixed for a bill payment.")
         values[attribute] = value
     return values
 
@@ -180,6 +183,10 @@ def delete_transactions(user_id, ids):
         GoalContribution.transaction_id.in_(owned_ids),
     ).update({"transaction_id": None}, synchronize_session="fetch")
     for transaction in transactions:
+        if transaction.bill_id is not None:
+            Bill.query.filter_by(
+                id=transaction.bill_id, user_id=user_id, due_date=transaction.date,
+            ).update({"paid": False}, synchronize_session="fetch")
         db.session.delete(transaction)
     db.session.commit()
     _remove_unused_receipts(user_id, filenames)
