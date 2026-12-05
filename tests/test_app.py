@@ -617,7 +617,9 @@ def test_goal_links_do_not_duplicate_transactions_and_survive_deletion(client, a
     goal = client.post("/api/v1/goals", json={"name": "Reserve", "target_amount": "200"}).json["data"]
     link = {"transaction_id": transaction["id"], "amount": "50", "date": when}
     path = f"/api/v1/goals/{goal['id']}/contributions"
+    assert b"--goal-progress: 0%" in client.get("/goals").data
     assert client.post(path, json=link).status_code == 201
+    assert b'--goal-progress: 25%" role="meter"' in client.get("/goals").data
     assert client.post(path, json=link).status_code == 422
     detail = f"/api/v1/transactions/{transaction['id']}"
     assert client.put(detail, json={"amount": "40"}).status_code == 422

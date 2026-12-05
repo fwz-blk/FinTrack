@@ -10,7 +10,7 @@
     {% for goal in goals %}
     <article class="card goal-card" data-api-resource="goals" data-resource-id="{{ goal.id }}">
       <div class="goal-title" data-resource-name>{{ goal.name }}{% if goal.archived %} <span class="pill">Archived</span>{% endif %}<br><small class="muted">▣ &nbsp; {{ goal.deadline }}</small></div>
-      <div class="goal-ring {{ goal.tone }}">{{ goal.percent }}</div>
+      <div class="goal-ring {{ goal.tone }}" style="--goal-progress: {{ goal.percent }}" role="meter" aria-label="{{ goal.name }} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ goal.progress_percent }}">{{ goal.percent }}</div>
       <b>{{ goal.amount }}</b>
       <p class="muted">Required monthly: {{ goal.monthly_required }}</p>
       {% if goal.complete %}<p style="color:var(--green)"><b>✓ Goal reached</b></p>{% else %}
