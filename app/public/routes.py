@@ -1,12 +1,9 @@
-from datetime import date
-from decimal import Decimal, InvalidOperation
-
-from flask import flash, redirect, render_template, request, session, url_for
+from flask import flash, g, redirect, render_template, request, session, url_for
 
 from ..auth.decorators import login_required
 from ..extensions import db
 from ..models import Account, Bill, Category, Transaction
-from ..services.bills import generate_due_transactions
+from ..services.finance import account_today, parse_amount, parse_date
 
 
 def register(app):
@@ -39,9 +36,9 @@ def register(app):
     def bills():
         if request.method == "POST":
             try:
-                amount = Decimal(request.form.get("amount", ""))
-                due_date = date.fromisoformat(request.form.get("due_date", ""))
-            except (InvalidOperation, ValueError):
+                amount = parse_amount(request.form.get("amount", ""))
+                due_date = parse_date(request.form.get("due_date", ""))
+            except ValueError:
                 flash("Enter a valid bill amount and due date.")
                 return redirect(url_for("bills"))
             recurrence = request.form.get("recurrence", "monthly")
@@ -75,7 +72,7 @@ def register(app):
             bills=Bill.query.filter_by(user_id=user_id).order_by(Bill.due_date).all(),
             categories=sorted({item.name for item in Category.query.filter_by(user_id=user_id)} | {item.category for item in Transaction.query.filter_by(user_id=user_id)}),
             accounts=sorted({item.name for item in Account.query.filter_by(user_id=user_id)} | {item.account for item in Transaction.query.filter_by(user_id=user_id)}),
-            today=date.today(),
+            today=account_today(g.current_user.timezone),
         )
 
     @app.post("/bills/<int:bill_id>/paid")

@@ -1,25 +1,11 @@
-import calendar
-from datetime import date, timedelta
 from decimal import Decimal
 
 from ..models import Transaction
-
-
-def period_bounds(period, reference=None, offset=0):
-    reference = reference or date.today()
-    if period == "weekly":
-        start = reference - timedelta(days=reference.weekday()) + timedelta(days=offset * 7)
-        return start, start + timedelta(days=6)
-    if period == "yearly":
-        year = reference.year + offset
-        return date(year, 1, 1), date(year, 12, 31)
-    month_index = reference.year * 12 + reference.month - 1 + offset
-    year, month = divmod(month_index, 12)
-    start = date(year, month + 1, 1)
-    return start, date(year, month + 1, calendar.monthrange(year, month + 1)[1])
+from .finance import account_today, period_bounds
 
 
 def spent_for_budget(budget, user_id, reference=None):
+    reference = reference or account_today(budget.user.timezone)
     start, end = period_bounds(budget.period, reference)
     query = Transaction.query.filter(
         Transaction.user_id == user_id,

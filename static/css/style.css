@@ -566,3 +566,13 @@ a:hover { color: var(--teal-dark); }
   .page-head > form { width: 100%; justify-content: flex-start; }
   .hero { min-height: auto; }
 }
+
+.dashboard-chart-row { margin: 12px 0; }
+.dashboard-chart-row h4 { margin: 0 0 8px; }
+.dashboard-chart-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.progress.dashboard-bar { margin: 4px 0 8px; }

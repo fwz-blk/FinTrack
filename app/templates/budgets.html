@@ -25,7 +25,7 @@
       <p class="muted">{{ budget.spent }}</p>
       <div class="progress {{ budget.tone }}"><span style="width:{{ [budget.percent, 100]|min }}%"></span></div>
       <b style="color:var(--{{ budget.tone }})">{{ budget.percent }}%</b>
-      <span class="muted" style="float:right">Remaining: ${{ '%.2f'|format(budget.remaining) }}</span>
+      <span class="muted" style="float:right">Remaining: {{ money(budget.remaining) }}</span>
       <p style="color:var(--{{ budget.tone }})">● &nbsp; {{ budget.status }}</p>
       <form method="post" action="{{ url_for('delete_budget', budget_id=budget.id) }}" onsubmit="return confirm('Delete this budget?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn danger" type="submit">Delete</button></form>
     </article>

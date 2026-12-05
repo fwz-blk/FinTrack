@@ -1,41 +1,29 @@
-import calendar
 import csv
 import io
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
 from ..models import Budget, Transaction
+from .finance import account_today, period_bounds
 
 
 def report_range(filter_name="current_month", start=None, end=None, today=None):
-    today = today or date.today()
     if start and end:
-        return start, end, "Custom dates"
-    if filter_name == "previous_month":
-        month = today.month - 1 or 12
-        year = today.year - (today.month == 1)
-        start = date(year, month, 1)
-        end = date(year, month, calendar.monthrange(year, month)[1])
-        return start, end, "Previous month"
-    if filter_name == "current_year":
-        return date(today.year, 1, 1), date(today.year, 12, 31), "Current year"
-    return today.replace(day=1), today, "Current month"
+        return min(start, end), max(start, end), "Custom dates"
+    today = today or account_today("UTC")
+    interval, offset, label = {
+        "previous_month": ("monthly", -1, "Previous month"),
+        "current_year": ("yearly", 0, "Current year"),
+    }.get(filter_name, ("monthly", 0, "Current month"))
+    start, end = period_bounds(interval, today, offset)
+    return start, end, label
 
 
-def parse_report_date(value):
-    if not value:
-        return None
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
-    except ValueError:
-        return None
-
-
-def build_report(user_id, filter_name="current_month", start=None, end=None):
-    if start and end and start > end:
-        start, end = end, start
-    start, end, label = report_range(filter_name, start, end)
+def build_report(user_id, filter_name="current_month", start=None, end=None, *, today=None, currency="USD"):
+    if start and end:
+        filter_name = "custom"
+    start, end, label = report_range(filter_name, start, end, today)
     transactions = Transaction.query.filter(
         Transaction.user_id == user_id,
         Transaction.date >= start,
@@ -65,6 +53,8 @@ def build_report(user_id, filter_name="current_month", start=None, end=None):
                 "savings": values["income"] - values["expenses"],
             }
         )
+        if current == last:
+            break
         current = (
             date(current.year + 1, 1, 1)
             if current.month == 12
@@ -95,6 +85,7 @@ def build_report(user_id, filter_name="current_month", start=None, end=None):
 
     return {
         "filter_name": filter_name,
+        "currency": currency,
         "filter_label": label,
         "start": start,
         "end": end,
@@ -115,6 +106,7 @@ def report_csv(report):
     writer = csv.writer(output)
     writer.writerow(["FinTrack report", report["filter_label"]])
     writer.writerow(["Date range", report["start_value"], report["end_value"]])
+    writer.writerow(["Currency", report["currency"]])
     writer.writerow([])
     writer.writerow(["Category breakdown", "Amount"])
     writer.writerows(report["category"])
@@ -145,6 +137,7 @@ def report_pdf(report):
     story = [
         Paragraph("FinTrack Report", styles["Title"]),
         Paragraph(f"{report['filter_label']}: {report['start_value']} to {report['end_value']}", styles["Normal"]),
+        Paragraph(f"Currency: {report['currency']}", styles["Normal"]),
         Spacer(1, 12),
     ]
 

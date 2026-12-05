@@ -1,12 +1,11 @@
 import csv
 import io
-from datetime import date
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from flask import (
     current_app,
     flash,
+    g,
     redirect,
     render_template,
     request,
@@ -20,15 +19,16 @@ from werkzeug.utils import secure_filename
 from ..auth.decorators import login_required
 from ..extensions import db
 from ..models import Account, Category, Transaction
+from ..services.finance import parse_amount, parse_date
 
 ALLOWED_EXTENSIONS = {"pdf", "png", "jpg", "jpeg", "webp"}
 
 
 def _parse_transaction(form, file_storage=None):
     try:
-        amount = Decimal(form.get("amount", ""))
-        transaction_date = date.fromisoformat(form.get("date", ""))
-    except (InvalidOperation, ValueError):
+        amount = parse_amount(form.get("amount", ""))
+        transaction_date = parse_date(form.get("date", ""))
+    except ValueError:
         raise ValueError("Enter a valid amount and date.") from None
     transaction_type = form.get("transaction_type", "expense")
     category = form.get("category", "").strip()
@@ -89,14 +89,14 @@ def _query_transactions():
         query = query.filter_by(account=selected_account)
     try:
         if date_from:
-            query = query.filter(Transaction.date >= date.fromisoformat(date_from))
+            query = query.filter(Transaction.date >= parse_date(date_from))
         if date_to:
-            query = query.filter(Transaction.date <= date.fromisoformat(date_to))
+            query = query.filter(Transaction.date <= parse_date(date_to))
         if min_amount:
-            query = query.filter(Transaction.amount >= Decimal(min_amount))
+            query = query.filter(Transaction.amount >= parse_amount(min_amount, allow_zero=True))
         if max_amount:
-            query = query.filter(Transaction.amount <= Decimal(max_amount))
-    except (InvalidOperation, ValueError):
+            query = query.filter(Transaction.amount <= parse_amount(max_amount, allow_zero=True))
+    except ValueError:
         flash("Some filters were invalid and were ignored.")
     return query
 
@@ -218,7 +218,7 @@ def register(app):
     def export_transactions():
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(["date", "type", "amount", "category", "account", "note", "recurring"])
+        writer.writerow(["date", "type", "amount", "category", "account", "note", "recurring", "currency"])
         for transaction in _query_transactions().order_by(Transaction.date.desc()).all():
             writer.writerow(
                 [
@@ -229,6 +229,7 @@ def register(app):
                     transaction.account,
                     transaction.note or "",
                     transaction.recurring,
+                    g.current_user.currency,
                 ]
             )
         response = app.response_class(output.getvalue(), mimetype="text/csv")
@@ -261,7 +262,7 @@ def register(app):
                             "recurring": row.get("recurring", "").lower() == "true",
                         }
                     )
-                except (KeyError, ValueError, InvalidOperation):
+                except (KeyError, ValueError):
                     skipped += 1
                     continue
                 duplicate = Transaction.query.filter_by(

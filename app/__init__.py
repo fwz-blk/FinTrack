@@ -1,11 +1,12 @@
 import os
 from pathlib import Path
 
-from datetime import date, timedelta
+from datetime import timedelta
 
-from flask import Flask, jsonify, render_template, session
+from flask import Flask, g, jsonify, render_template, session
 from sqlalchemy import text
 from .extensions import csrf, db, limiter, migrate
+from .services.finance import account_today, money
 
 
 def create_app(test_config=None):
@@ -91,8 +92,11 @@ def create_app(test_config=None):
 
     @app.context_processor
     def shared_context():
+        user = g.get("current_user")
+        currency = user.currency if user else "USD"
         return {
-            "today": date.today(),
+            "today": account_today(user.timezone if user else "UTC"),
+            "money": lambda amount: money(amount, currency),
             "implemented_pages": {
                 "dashboard",
                 "transactions",

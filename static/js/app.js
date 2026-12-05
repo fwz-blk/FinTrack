@@ -6,21 +6,6 @@
     document.documentElement.classList.remove("dark-mode");
   }
 
-  const dashboard = document.querySelector("[data-api-dashboard]");
-  if (dashboard) {
-    const params = new URLSearchParams(window.location.search);
-    fetch(`/api/v1/dashboard?${params.toString()}`, { headers: { Accept: "application/json" } })
-      .then((response) => response.ok ? response.json() : null)
-      .then((payload) => {
-        if (!payload || !payload.data || !payload.data.totals) return;
-        Object.entries(payload.data.totals).forEach(([key, value]) => {
-          const target = dashboard.querySelector(`[data-dashboard-metric="${key}"]`);
-          if (target) target.textContent = value;
-        });
-      })
-      .catch((error) => console.error("Dashboard API request failed", error));
-  }
-
   const transactionRows = document.querySelectorAll("[data-transaction-id]");
   if (transactionRows.length) {
     const query = new URLSearchParams(window.location.search);
@@ -37,7 +22,7 @@
           cells[3].textContent = item.category;
           cells[4].textContent = item.account;
           cells[5].textContent = item.note || "—";
-          cells[6].textContent = `${item.type === "income" ? "+" : "-"}$${Number(item.amount).toFixed(2)}`;
+          cells[6].textContent = item.amount_display;
         });
       })
       .catch((error) => console.error("Transactions API request failed", error));

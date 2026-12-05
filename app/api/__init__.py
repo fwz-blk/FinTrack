@@ -1,5 +1,4 @@
-from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from flask import Blueprint, jsonify, render_template, request, session
 from sqlalchemy import or_
@@ -8,8 +7,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from ..extensions import db
 from ..models import Bill, Budget, Goal, GoalContribution, Transaction, User
 from ..services.bills import generate_due_transactions
-from ..services.dashboard import calculate_dashboard, parse_date
-from ..services.reports import build_report, parse_report_date
+from ..services.dashboard import calculate_dashboard
+from ..services.finance import account_today, custom_dates, parse_amount, parse_date, preferences_values
+from ..services.reports import build_report
 
 
 api = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -28,19 +28,16 @@ def _require_user():
 
 def _date(value, field):
     try:
-        return date.fromisoformat(value), None
-    except (TypeError, ValueError):
+        return parse_date(value), None
+    except ValueError:
         return None, {field: "Use YYYY-MM-DD."}
 
 
-def _decimal(value, field):
+def _decimal(value, field, *, allow_zero=False):
     try:
-        amount = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return None, {field: "Enter a valid number."}
-    if amount <= 0:
-        return None, {field: "Must be greater than zero."}
-    return amount, None
+        return parse_amount(value, allow_zero=allow_zero), None
+    except ValueError as error:
+        return None, {field: str(error)}
 
 
 def _transaction_data(item):
@@ -49,6 +46,7 @@ def _transaction_data(item):
         "date": item.date.isoformat(),
         "type": item.transaction_type,
         "amount": str(item.amount),
+        "amount_display": item.amount_display,
         "category": item.category,
         "account": item.account,
         "note": item.note,
@@ -130,6 +128,16 @@ def list_transactions():
         if error:
             return _response(errors=error, status=422)
         query = query.filter(Transaction.date <= transaction_date)
+    if request.args.get("min_amount"):
+        amount, error = _decimal(request.args["min_amount"], "min_amount", allow_zero=True)
+        if error:
+            return _response(errors=error, status=422)
+        query = query.filter(Transaction.amount >= amount)
+    if request.args.get("max_amount"):
+        amount, error = _decimal(request.args["max_amount"], "max_amount", allow_zero=True)
+        if error:
+            return _response(errors=error, status=422)
+        query = query.filter(Transaction.amount <= amount)
     items = query.order_by(Transaction.date.desc(), Transaction.id.desc()).all()
     return _response([_transaction_data(item) for item in items])
 
@@ -245,7 +253,10 @@ def create_goal():
     deadline, error = _date(data.get("deadline"), "deadline") if data.get("deadline") else (None, None)
     if error:
         return _response(errors=error, status=422)
-    item = Goal(user_id=request.current_user.id, name=data["name"], target_amount=target, saved_amount=Decimal(str(data.get("saved_amount", 0))), deadline=deadline)
+    saved, error = _decimal(data.get("saved_amount", 0), "saved_amount", allow_zero=True)
+    if error:
+        return _response(errors=error, status=422)
+    item = Goal(user_id=request.current_user.id, name=data["name"], target_amount=target, saved_amount=saved, deadline=deadline)
     db.session.add(item)
     db.session.commit()
     return _response(_goal_data(item), status=201)
@@ -292,7 +303,7 @@ def goal_contribution(item_id):
 
 @api.get("/bills")
 def list_bills():
-    generate_due_transactions(request.current_user.id)
+    generate_due_transactions(request.current_user.id, account_today(request.current_user.timezone))
     return _response([_bill_data(item) for item in Bill.query.filter_by(user_id=request.current_user.id).order_by(Bill.due_date).all()])
 
 
@@ -339,16 +350,45 @@ def bill_detail(item_id):
 
 @api.get("/dashboard")
 def api_dashboard():
-    data = calculate_dashboard(request.current_user.id, currency=request.current_user.currency, period=request.args.get("period", "this_month"), start=parse_date(request.args.get("start")), end=parse_date(request.args.get("end")))
+    try:
+        start, end = custom_dates(request.args.get("start"), request.args.get("end"))
+    except ValueError as error:
+        return _response(errors={"dates": str(error)}, status=422)
+    user = request.current_user
+    data = calculate_dashboard(
+        user.id, currency=user.currency, period=request.args.get("period", "this_month"),
+        start=start, end=end, today=account_today(user.timezone),
+    )
     data.pop("transactions", None)
+    # Preserve the JSON number types used by existing chart clients.
+    for row in data["monthly_data"]:
+        row["income"] = float(row["income"])
+        row["expenses"] = float(row["expenses"])
+    for row in data["category_data"]:
+        row["percent"] = float(row["percent"])
+    for row in data["budget_warnings"]:
+        row["remaining"] = float(row["remaining"])
+    data["chart_max"] = float(data["chart_max"])
     return _response(data)
 
 
 @api.get("/reports")
 def api_reports():
-    report = build_report(request.current_user.id, request.args.get("filter", "current_month"), parse_report_date(request.args.get("start")), parse_report_date(request.args.get("end")))
+    filter_name = request.args.get("filter", "current_month")
+    try:
+        start, end = custom_dates(request.args.get("start"), request.args.get("end"))
+        if filter_name == "custom" and start is None:
+            raise ValueError("Enter both dates for a custom report.")
+    except ValueError as error:
+        return _response(errors={"dates": str(error)}, status=422)
+    user = request.current_user
+    report = build_report(
+        user.id, filter_name, start, end,
+        today=account_today(user.timezone), currency=user.currency,
+    )
     return _response({
         "filter": report["filter_label"],
+        "currency": report["currency"],
         "start": report["start_value"],
         "end": report["end_value"],
         "category": [{"name": name, "amount": str(amount)} for name, amount in report["category"]],
@@ -367,7 +407,15 @@ def api_settings():
 def update_settings():
     data = request.get_json(silent=True) or {}
     user = request.current_user
-    for key in ("name", "email", "currency", "timezone", "avatar_url", "preferences"):
+    try:
+        currency, timezone = preferences_values(
+            data.get("currency", user.currency), data.get("timezone", user.timezone)
+        )
+    except ValueError as error:
+        return _response(errors={"preferences": str(error)}, status=422)
+    user.currency = currency
+    user.timezone = timezone
+    for key in ("name", "email", "avatar_url", "preferences"):
         if key in data:
             setattr(user, key, data[key])
     db.session.commit()

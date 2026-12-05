@@ -9,6 +9,7 @@ from ..auth.security import password_error
 from ..extensions import db
 from ..models import User
 from ..services.audit import record_action
+from ..services.finance import preferences_values
 
 
 def _account_export(user):
@@ -59,10 +60,18 @@ def register(app):
                 if User.query.filter(User.email == email, User.id != user.id).first():
                     flash("That email is already in use.")
                     return redirect(url_for("settings", tab="profile"))
+                try:
+                    currency, timezone_name = preferences_values(
+                        request.form.get("currency", user.currency),
+                        request.form.get("timezone", user.timezone),
+                    )
+                except ValueError as error:
+                    flash(str(error))
+                    return redirect(url_for("settings", tab="profile"))
                 user.name = name
                 user.email = email
-                user.currency = request.form.get("currency", "USD").upper()[:3]
-                user.timezone = request.form.get("timezone", "UTC")[:64]
+                user.currency = currency
+                user.timezone = timezone_name
                 user.avatar_url = request.form.get("avatar_url", "").strip() or None
                 session["user_name"] = name
                 record_action(user.id, "profile_updated")

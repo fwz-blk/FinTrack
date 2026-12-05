@@ -1,19 +1,20 @@
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
-from flask import flash, redirect, render_template, request, session, url_for
+from flask import flash, g, redirect, render_template, request, session, url_for
 
 from ..auth.decorators import login_required
 from ..extensions import db
 from ..models import Budget, Category, Transaction
+from ..services.finance import parse_amount
 from ..services.budgets import spent_for_budget
 from ..services.presenters import budget_row
 
 
 def _budget_values(form):
     try:
-        amount = Decimal(form.get("amount", ""))
+        amount = parse_amount(form.get("amount", ""))
         warning_threshold = int(form.get("warning_threshold", "80"))
-    except (InvalidOperation, ValueError):
+    except ValueError:
         raise ValueError("Enter valid budget values.") from None
     name = form.get("name", "").strip()
     category = form.get("category", "All").strip() or "All"
@@ -53,7 +54,7 @@ def register(app):
         rows = []
         for budget in Budget.query.filter_by(user_id=user_id).order_by(Budget.id.desc()).all():
             spent, limit = spent_for_budget(budget, user_id)
-            rows.append(budget_row(budget, spent, limit))
+            rows.append(budget_row(budget, spent, limit, g.current_user.currency))
         categories = sorted(
             {category.name for category in Category.query.filter_by(user_id=user_id)}
             | {transaction.category for transaction in Transaction.query.filter_by(user_id=user_id)}

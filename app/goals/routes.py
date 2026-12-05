@@ -1,21 +1,19 @@
-from datetime import date
-from decimal import Decimal, InvalidOperation
-
-from flask import flash, redirect, render_template, request, session, url_for
+from flask import flash, g, redirect, render_template, request, session, url_for
 
 from ..auth.decorators import login_required
 from ..extensions import db
 from ..models import Goal, GoalContribution, Transaction
+from ..services.finance import parse_amount, parse_date
 from ..services.presenters import goal_row
 
 
 def _goal_values(form):
     deadline = form.get("deadline") or None
     try:
-        target = Decimal(form.get("target_amount", ""))
-        saved = Decimal(form.get("saved_amount", "0"))
-        parsed_deadline = date.fromisoformat(deadline) if deadline else None
-    except (InvalidOperation, ValueError):
+        target = parse_amount(form.get("target_amount", ""))
+        saved = parse_amount(form.get("saved_amount", "0"), allow_zero=True)
+        parsed_deadline = parse_date(deadline) if deadline else None
+    except ValueError:
         raise ValueError("Enter valid goal values.") from None
     name = form.get("name", "").strip()
     if not name or target <= 0 or saved < 0:
@@ -45,7 +43,7 @@ def register(app):
         query = Goal.query.filter_by(user_id=session["user_id"])
         if request.args.get("show_archived") != "1":
             query = query.filter_by(archived=False)
-        rows = [goal_row(goal) for goal in query.order_by(Goal.id.desc()).all()]
+        rows = [goal_row(goal, g.current_user.currency) for goal in query.order_by(Goal.id.desc()).all()]
         return render_template("goals.html", goals=rows, showing_archived=request.args.get("show_archived") == "1")
 
     @app.route("/goals/<int:goal_id>/edit", methods=["GET", "POST"])
@@ -70,9 +68,9 @@ def register(app):
     def add_goal_contribution(goal_id):
         goal = Goal.query.filter_by(id=goal_id, user_id=session["user_id"]).first_or_404()
         try:
-            amount = Decimal(request.form.get("amount", ""))
-            contribution_date = date.fromisoformat(request.form.get("date", ""))
-        except (InvalidOperation, ValueError):
+            amount = parse_amount(request.form.get("amount", ""))
+            contribution_date = parse_date(request.form.get("date", ""))
+        except ValueError:
             flash("Enter a valid contribution amount and date.")
             return redirect(url_for("goals"))
         if amount <= 0:

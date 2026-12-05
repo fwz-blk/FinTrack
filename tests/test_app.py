@@ -142,7 +142,7 @@ def test_budget_spending_is_calculated_and_budget_crud_is_scoped(client, app):
                 "amount": amount,
                 "category": category,
                 "account": "Card",
-                "date": "2026-11-14",
+                "date": date.today().isoformat(),
             },
         )
     response = client.post(
@@ -233,7 +233,7 @@ def test_dashboard_uses_real_period_data_and_empty_states(client, app):
             "amount": "1000",
             "category": "Salary",
             "account": "Bank",
-            "date": "2026-11-14",
+            "date": date.today().isoformat(),
         },
     )
     client.post(
@@ -243,7 +243,7 @@ def test_dashboard_uses_real_period_data_and_empty_states(client, app):
             "amount": "250",
             "category": "Food",
             "account": "Card",
-            "date": "2026-11-14",
+            "date": date.today().isoformat(),
         },
     )
     response = client.get("/dashboard?period=this_month")
@@ -253,7 +253,8 @@ def test_dashboard_uses_real_period_data_and_empty_states(client, app):
     assert b"Food 100%" in response.data
     assert b"75.0%" in response.data
 
-    response = client.get("/dashboard?start=2026-11-01&end=2026-11-10")
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    response = client.get(f"/dashboard?start={yesterday}&end={yesterday}")
     assert response.status_code == 200
     assert b"No transactions in this period" in response.data
     assert b"No expense data for this period" in response.data
@@ -268,7 +269,7 @@ def test_reports_are_filtered_exportable_printable_and_user_scoped(client, app):
             "amount": "500",
             "category": "Salary",
             "account": "Bank",
-            "date": "2026-11-14",
+            "date": date.today().isoformat(),
         },
     )
     client.post(
@@ -278,7 +279,7 @@ def test_reports_are_filtered_exportable_printable_and_user_scoped(client, app):
             "amount": "125",
             "category": "Food",
             "account": "Card",
-            "date": "2026-11-14",
+            "date": date.today().isoformat(),
         },
     )
     response = client.get("/reports?filter=current_month")
@@ -437,3 +438,37 @@ def test_v1_api_is_json_authenticated_and_user_scoped(client, app):
     client.get("/logout")
     response = client.get("/api/v1/transactions")
     assert response.status_code == 401
+
+
+def test_finance_rules_agree_across_forms_api_and_exports(client, monkeypatch):
+    from datetime import datetime, timezone
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 31, 20, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr("app.services.finance.datetime", FixedDatetime)
+    register_user(client, email="finance-rules@example.com")
+    assert client.patch("/api/v1/settings", json={"currency": "INR", "timezone": "Asia/Kolkata"}).status_code == 200
+
+    payload = {"amount": "250.10", "date": "2027-01-31", "category": "Food", "account": "Bank"}
+    for amount in ("NaN", "Infinity", "250.101", "100000000.00"):
+        fields = {**payload, "amount": amount}
+        assert client.post("/api/v1/transactions", json={**fields, "type": "expense"}).status_code == 422
+        assert client.post("/transactions", data={**fields, "transaction_type": "expense"}).status_code == 302
+    assert client.get("/api/v1/transactions").json["data"] == []
+
+    assert client.post("/transactions", data={**payload, "transaction_type": "expense"}).status_code == 302
+    dashboard = client.get("/api/v1/dashboard").json["data"]
+    report = client.get("/api/v1/reports").json["data"]
+    assert dashboard["totals"]["expenses"] == "₹250.10"
+    assert (report["start"], report["end"]) == ("2027-01-01", "2027-01-31")
+    assert report["monthly"][0]["expenses"] == "250.10"
+    for path in ("/dashboard", "/reports", "/reports/print", "/transactions"):
+        assert "₹250.10" in client.get(path).get_data(as_text=True)
+    assert b"Currency,INR" in client.get("/reports/export.csv").data
+    assert b"250.10,Food,Bank,,False,INR" in client.get("/transactions/export").data
+    for path in ("/dashboard", "/reports"):
+        assert client.get(f"{path}?start=2027-01-01").status_code == 400
+        assert client.get(f"/api/v1{path}?start=2027-01-01").status_code == 422

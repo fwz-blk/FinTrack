@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from .extensions import db
+from .services.finance import money
 
 
 class User(db.Model):
@@ -70,7 +71,7 @@ class Transaction(db.Model):
     @property
     def amount_display(self):
         sign = "+" if self.transaction_type == "income" else "-"
-        return f"{sign}${self.amount:,.2f}"
+        return sign + money(self.amount, self.user.currency if self.user else "USD")
 
     @property
     def date_display(self):
