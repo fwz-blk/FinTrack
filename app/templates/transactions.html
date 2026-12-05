@@ -10,16 +10,39 @@
   </div>
   {% with messages = get_flashed_messages() %}{% if messages %}<p class="form-message">{{ messages[0] }}</p>{% endif %}{% endwith %}
   <div class="card">
-    <form class="filters" method="get">
-      <input name="search" value="{{ search }}" placeholder="⌕ Search notes, categories, accounts">
-      <select name="category"><option value="">All categories</option>{% for category in categories %}<option {% if selected_category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select>
-      <select name="account"><option value="">All accounts</option>{% for account in accounts %}<option {% if selected_account == account %}selected{% endif %}>{{ account }}</option>{% endfor %}</select>
-      <select name="type"><option value="">All types</option><option value="income" {% if selected_type == "income" %}selected{% endif %}>Income</option><option value="expense" {% if selected_type == "expense" %}selected{% endif %}>Expense</option></select>
-      <input name="date_from" type="date" value="{{ date_from }}" aria-label="From date">
-      <input name="date_to" type="date" value="{{ date_to }}" aria-label="To date">
-      <input name="min_amount" type="number" step="0.01" min="0" value="{{ min_amount }}" placeholder="Min amount">
-      <input name="max_amount" type="number" step="0.01" min="0" value="{{ max_amount }}" placeholder="Max amount">
-      <button class="btn" type="submit">Filter</button>
+    <form class="transaction-filters" method="get" action="{{ url_for('transactions') }}" aria-label="Filter transactions">
+      <div class="transaction-filter-fields">
+        <label>Search
+          <input class="field" name="search" type="search" value="{{ search }}" placeholder="Notes, categories, accounts">
+        </label>
+        <label>Category
+          <select class="field" name="category"><option value="">All categories</option>{% for category in categories %}<option {% if selected_category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select>
+        </label>
+        <label>Account
+          <select class="field" name="account"><option value="">All accounts</option>{% for account in accounts %}<option {% if selected_account == account %}selected{% endif %}>{{ account }}</option>{% endfor %}</select>
+        </label>
+        <label>Type
+          <select class="field" name="type"><option value="">All types</option><option value="income" {% if selected_type == "income" %}selected{% endif %}>Income</option><option value="expense" {% if selected_type == "expense" %}selected{% endif %}>Expense</option></select>
+        </label>
+        <label>From date
+          <input class="field" name="date_from" type="date" value="{{ date_from }}">
+        </label>
+        <label>To date
+          <input class="field" name="date_to" type="date" value="{{ date_to }}">
+        </label>
+        <label>Minimum amount
+          <input class="field" name="min_amount" type="number" step="0.01" min="0" value="{{ min_amount }}" placeholder="0.00">
+        </label>
+        <label>Maximum amount
+          <input class="field" name="max_amount" type="number" step="0.01" min="0" value="{{ max_amount }}" placeholder="No limit">
+        </label>
+      </div>
+      <div class="transaction-filter-actions">
+        {% if search or selected_category or selected_account or selected_type or date_from or date_to or min_amount or max_amount %}
+        <a class="btn outline" href="{{ url_for('transactions') }}">Clear filters</a>
+        {% endif %}
+        <button class="btn" type="submit">Apply filters</button>
+      </div>
     </form>
     <div class="transaction-actions">
       <form id="bulk-form" method="post" action="{{ url_for('bulk_delete_transactions') }}" onsubmit="return confirm('Delete the selected transactions?')">

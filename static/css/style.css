@@ -744,3 +744,54 @@ a:hover { color: var(--teal-dark); }
     grid-template-columns: 1fr;
   }
 }
+
+.transaction-filters {
+  margin-bottom: 14px;
+}
+
+.transaction-filter-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.transaction-filter-fields label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.transaction-filter-fields .field {
+  min-width: 0;
+  min-height: 38px;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.transaction-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.transaction-filter-actions .btn {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+  .transaction-filter-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .transaction-filter-fields {
+    grid-template-columns: 1fr;
+  }
+}
