@@ -3,24 +3,60 @@
 {% block title %}Edit Transaction — FinTrack{% endblock %}
 {% block page_title %}Edit Transaction{% endblock %}
 {% block content %}
-<section class="content"><div class="page-head"><div><h2>Edit transaction</h2><p>Update this transaction safely</p></div><a class="btn outline" href="{{ url_for('transactions') }}">Back</a></div>
-{% with messages = get_flashed_messages() %}{% if messages %}<p class="form-message">{{ messages[0] }}</p>{% endif %}{% endwith %}
-<form class="card" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="type-toggle"><button type="button" data-transaction-type="income" class="{% if transaction.transaction_type == 'income' %}selected income{% endif %}">↓ Income</button><button type="button" data-transaction-type="expense" class="{% if transaction.transaction_type == 'expense' %}selected expense{% endif %}">↑ Expense</button></div>
-  <input type="hidden" name="transaction_type" value="{{ transaction.transaction_type }}">
-  <div class="field-wrap"><label>Amount</label><input class="field" name="amount" type="number" min="0.01" step="0.01" value="{{ transaction.amount }}" required></div>
-  <div class="field-wrap"><label>Category</label><input class="field" name="category" list="category-options" value="{{ transaction.category }}" required><datalist id="category-options">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist></div>
-  <div class="field-wrap"><label>Account</label><input class="field" name="account" list="account-options" value="{{ transaction.account }}" required><datalist id="account-options">{% for account in accounts %}<option value="{{ account }}">{% endfor %}</datalist></div>
-  <div class="field-wrap"><label>Date</label><input class="field" name="date" type="date" value="{{ transaction.date.isoformat() }}" required></div>
-  <div class="field-wrap"><label>Note</label><input class="field" name="note" value="{{ transaction.note or '' }}"></div>
-  <div class="field-wrap"><label><input type="checkbox" name="recurring" {% if transaction.recurring %}checked{% endif %}> Recurring label</label></div>
-  <div class="field-wrap"><label>Replace receipt</label><input name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"></div>
-  {% if transaction.attachment_filename %}
-  <div class="field-wrap">
-    <a href="{{ url_for('transaction_attachment', transaction_id=transaction.id) }}">Download receipt</a>
-    <label><input name="remove_receipt" type="checkbox"> Remove receipt</label>
+<section class="content">
+  <div class="page-head">
+    <h2>Edit transaction</h2>
+    <a class="btn outline" href="{{ url_for('transactions') }}">Back</a>
   </div>
-  {% endif %}
-  <button class="btn" type="submit">Save changes</button>
-</form></section>
+  <form class="card transaction-edit" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="type-toggle" role="group" aria-label="Transaction type">
+      {% for kind, label in [("income", "Income"), ("expense", "Expense")] %}
+      <button type="button" data-transaction-type="{{ kind }}" aria-pressed="{{ 'true' if transaction.transaction_type == kind else 'false' }}" class="{% if transaction.transaction_type == kind %}selected {{ kind }}{% endif %}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <input type="hidden" name="transaction_type" value="{{ transaction.transaction_type }}">
+    <div class="transaction-edit-fields">
+      <div class="field-wrap">
+        <label for="edit-amount">Amount</label>
+        <input id="edit-amount" class="field" name="amount" type="number" min="0.01" step="0.01" value="{{ transaction.amount }}" required>
+      </div>
+      <div class="field-wrap">
+        <label for="edit-date">Date</label>
+        <input id="edit-date" class="field" name="date" type="date" value="{{ transaction.date.isoformat() }}" required>
+      </div>
+      <div class="field-wrap">
+        <label for="edit-category">Category</label>
+        <input id="edit-category" class="field" name="category" list="category-options" value="{{ transaction.category }}" required>
+        <datalist id="category-options">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist>
+      </div>
+      <div class="field-wrap">
+        <label for="edit-account">Account</label>
+        <input id="edit-account" class="field" name="account" list="account-options" value="{{ transaction.account }}" required>
+        <datalist id="account-options">{% for account in accounts %}<option value="{{ account }}">{% endfor %}</datalist>
+      </div>
+    </div>
+    <div class="field-wrap">
+      <label for="edit-note">Note</label>
+      <input id="edit-note" class="field" name="note" value="{{ transaction.note or '' }}">
+    </div>
+    <label class="transaction-checkbox">
+      <input type="checkbox" name="recurring" {% if transaction.recurring %}checked{% endif %}> Mark as recurring
+    </label>
+    <section class="transaction-receipt" aria-labelledby="transaction-receipt-title">
+      <h3 id="transaction-receipt-title">Receipt</h3>
+      {% if transaction.attachment_filename %}
+      <div class="transaction-receipt-actions">
+        <a class="btn outline" href="{{ url_for('transaction_attachment', transaction_id=transaction.id) }}">Download receipt</a>
+        <label class="transaction-checkbox"><input name="remove_receipt" type="checkbox"> Remove on save</label>
+      </div>
+      {% endif %}
+      <label for="edit-attachment">{{ 'Replace receipt' if transaction.attachment_filename else 'Attach a receipt' }}</label>
+      <input id="edit-attachment" class="transaction-file" name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp">
+    </section>
+    <div class="transaction-edit-footer">
+      <button class="btn" type="submit">Save changes</button>
+    </div>
+  </form>
+</section>
 {% endblock %}

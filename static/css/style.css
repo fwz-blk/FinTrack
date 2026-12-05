@@ -636,7 +636,7 @@ a:hover { color: var(--teal-dark); }
   white-space: nowrap;
 }
 
-.transaction-csv-file {
+.transaction-file {
   width: 220px;
   max-width: 100%;
   min-height: 38px;
@@ -648,7 +648,7 @@ a:hover { color: var(--teal-dark); }
   font-size: 13px;
 }
 
-.transaction-csv-file::file-selector-button {
+.transaction-file::file-selector-button {
   min-height: 30px;
   margin-right: 8px;
   padding: 4px 8px;
@@ -658,4 +658,89 @@ a:hover { color: var(--teal-dark); }
   color: var(--ink);
   font-weight: 600;
   cursor: pointer;
+}
+
+.transaction-edit {
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.transaction-edit .type-toggle {
+  max-width: 320px;
+  margin: 0 0 18px;
+}
+
+.transaction-edit-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.transaction-edit-fields .field-wrap {
+  margin: 0;
+}
+
+.transaction-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.transaction-checkbox input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--navy);
+}
+
+.transaction-receipt {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.transaction-receipt h3 {
+  margin: 0 0 10px;
+}
+
+.transaction-receipt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.transaction-receipt-actions .btn {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.transaction-receipt > label,
+.transaction-receipt > .transaction-file {
+  display: block;
+}
+
+.transaction-receipt > label {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.transaction-receipt-link {
+  display: inline-block;
+  margin-inline: 4px;
+  font-weight: 600;
+}
+
+.transaction-edit-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+
+@media (max-width: 560px) {
+  .transaction-edit-fields {
+    grid-template-columns: 1fr;
+  }
 }

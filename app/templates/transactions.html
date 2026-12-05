@@ -30,7 +30,7 @@
         <a class="btn outline" href="{{ url_for('export_transactions', search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">Export CSV</a>
         <form class="transaction-csv-import" method="post" action="{{ url_for('import_transactions') }}" enctype="multipart/form-data">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input class="transaction-csv-file" type="file" name="file" accept=".csv,text/csv" aria-label="CSV file to import" required>
+          <input class="transaction-file" type="file" name="file" accept=".csv,text/csv" aria-label="CSV file to import" required>
           <button class="btn" type="submit">Import CSV</button>
         </form>
       </div>
@@ -46,7 +46,7 @@
             <td>{{ t.date_display }}</td><td><span class="pill">{{ t.category }}</span></td><td>{{ t.account }}</td>
             <td>{{ t.note or "—" }}{% if t.recurring %} <small class="muted">↻</small>{% endif %}</td>
             <td class="amount {{ t.kind }}">{{ t.amount_display }}</td>
-            <td><a href="{{ url_for('edit_transaction', transaction_id=t.id) }}">✎</a> <form style="display:inline" method="post" action="{{ url_for('delete_transaction', transaction_id=t.id) }}" onsubmit="return confirm('Delete this transaction?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" style="color:var(--red)" aria-label="Delete transaction">▮</button></form></td>
+            <td><a href="{{ url_for('edit_transaction', transaction_id=t.id) }}" aria-label="Edit transaction">✎</a> {% if t.attachment_filename %}<a class="transaction-receipt-link" href="{{ url_for('transaction_attachment', transaction_id=t.id) }}">Receipt</a> {% endif %} <form style="display:inline" method="post" action="{{ url_for('delete_transaction', transaction_id=t.id) }}" onsubmit="return confirm('Delete this transaction?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" style="color:var(--red)" aria-label="Delete transaction">▮</button></form></td>
           </tr>
           {% else %}<tr><td colspan="8" class="muted">No transactions match these filters.</td></tr>{% endfor %}
         </tbody>
