@@ -576,3 +576,49 @@ def test_transaction_receipts_are_isolated_and_cleaned_up(client, app, tmp_path,
     assert client.get(first_url).status_code == 404
     assert client.delete(f"/api/v1/transactions/{second['id']}").status_code == 200
     assert list(upload_root.glob("*/*")) == []
+
+
+def test_budget_report_rollover_matches_current_budget(client, app):
+    from app.services.finance import period_bounds
+
+    register_user(client)
+    start, end = period_bounds("monthly", date.today())
+    previous = start - timedelta(days=1)
+    for amount, when in (("40", previous), ("120", start)):
+        assert client.post("/api/v1/transactions", json={
+            "type": "expense", "amount": amount, "date": when.isoformat(),
+            "category": "Food", "account": "Bank",
+        }).status_code == 201
+    budget = client.post("/api/v1/budgets", json={
+        "name": "Food limit", "category": "Food", "amount": "100",
+        "rollover": True, "warning_threshold": 70,
+    }).json["data"]
+    assert budget["spent"] == "120.00"
+    assert budget["effective_limit"] == "160.00"
+    assert budget["percent"] == 75
+    for path in ("/dashboard", "/budgets", f"/reports?start={start}&end={end}"):
+        assert b"$120.00 / $160.00" in client.get(path).data
+
+
+def test_goal_links_do_not_duplicate_transactions_and_survive_deletion(client, app):
+    register_user(client)
+    when = date.today().isoformat()
+    transaction = client.post("/api/v1/transactions", json={
+        "type": "expense", "amount": "80", "date": when,
+        "category": "Savings", "account": "Bank",
+    }).json["data"]
+    goal = client.post("/api/v1/goals", json={"name": "Reserve", "target_amount": "200"}).json["data"]
+    link = {"transaction_id": transaction["id"], "amount": "50", "date": when}
+    path = f"/api/v1/goals/{goal['id']}/contributions"
+    assert client.post(path, json=link).status_code == 201
+    assert client.post(path, json=link).status_code == 422
+    detail = f"/api/v1/transactions/{transaction['id']}"
+    assert client.put(detail, json={"amount": "40"}).status_code == 422
+    assert client.get("/api/v1/dashboard").json["data"]["totals"]["expenses"] == "$80.00"
+    for page in ("/goals", "/dashboard"):
+        assert b"$50.00 / $200.00" in client.get(page).data
+    assert client.delete(detail).status_code == 200
+    with app.app_context():
+        contribution = GoalContribution.query.one()
+        assert contribution.transaction_id is None
+        assert str(contribution.amount) == "50.00"

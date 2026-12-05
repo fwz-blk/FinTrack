@@ -62,6 +62,7 @@ class Transaction(db.Model):
 
     user = db.relationship("User", back_populates="transactions")
     bill = db.relationship("Bill", back_populates="transactions")
+    goal_contribution = db.relationship("GoalContribution", back_populates="transaction", uselist=False)
 
     @property
     def type(self):
@@ -172,6 +173,9 @@ class Goal(db.Model):
 
 class GoalContribution(db.Model):
     __tablename__ = "goal_contributions"
+    __table_args__ = (
+        db.Index("uq_goal_contributions_transaction", "transaction_id", unique=True),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
@@ -183,4 +187,4 @@ class GoalContribution(db.Model):
 
     user = db.relationship("User", back_populates="goal_contributions")
     goal = db.relationship("Goal", back_populates="contributions")
-    transaction = db.relationship("Transaction")
+    transaction = db.relationship("Transaction", back_populates="goal_contribution")

@@ -4,10 +4,13 @@ from flask import Blueprint, jsonify, render_template, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..extensions import db
-from ..models import Bill, Budget, Goal, GoalContribution, Transaction, User
+from ..models import Bill, Budget, Goal, Transaction, User
 from ..services.bills import advance_bill, bill_values, save_bill, set_bill_paid
+from ..services.budgets import budget_values, spent_for_budget
+from ..services.goals import add_contribution, goal_values
+from ..services.presenters import budget_row, goal_row
 from ..services.dashboard import calculate_dashboard
-from ..services.finance import account_today, custom_dates, parse_amount, parse_date, preferences_values
+from ..services.finance import account_today, custom_dates, parse_date, preferences_values
 from ..services.reports import build_report
 from ..services.transactions import (
     TransactionError, delete_transactions, save_transaction, transaction_query, transaction_values,
@@ -28,20 +31,6 @@ def _require_user():
     return db.session.get(User, user_id), None
 
 
-def _date(value, field):
-    try:
-        return parse_date(value), None
-    except ValueError:
-        return None, {field: "Use YYYY-MM-DD."}
-
-
-def _decimal(value, field, *, allow_zero=False):
-    try:
-        return parse_amount(value, allow_zero=allow_zero), None
-    except ValueError as error:
-        return None, {field: str(error)}
-
-
 def _transaction_data(item):
     return {
         "id": item.id,
@@ -58,7 +47,13 @@ def _transaction_data(item):
 
 
 def _budget_data(item):
+    spent, limit = spent_for_budget(item, item.user_id)
+    row = budget_row(item, spent, limit, item.user.currency)
     return {
+        "spent": str(spent),
+        "effective_limit": str(limit),
+        "status": row["status"],
+        "percent": row["percent"],
         "id": item.id,
         "name": item.name,
         "amount": str(item.amount),
@@ -72,6 +67,7 @@ def _budget_data(item):
 def _goal_data(item):
     saved = item.saved_amount + sum((entry.amount for entry in item.contributions), Decimal("0.00"))
     return {
+        "percent": goal_row(item)["progress_percent"],
         "id": item.id,
         "name": item.name,
         "target_amount": str(item.target_amount),
@@ -147,13 +143,11 @@ def list_budgets():
 
 @api.post("/budgets")
 def create_budget():
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    if error or not data.get("name"):
-        return _response(errors=error or {"name": "Name is required."}, status=422)
-    if data.get("period", "monthly") not in {"weekly", "monthly", "yearly"}:
-        return _response(errors={"period": "Choose weekly, monthly, or yearly."}, status=422)
-    item = Budget(user_id=request.current_user.id, name=data["name"], amount=amount, category=data.get("category", "All"), period=data.get("period", "monthly"), warning_threshold=int(data.get("warning_threshold", 80)), rollover=bool(data.get("rollover", False)))
+    try:
+        values = budget_values(request.get_json(silent=True))
+    except ValueError as error:
+        return _response(errors={"budget": str(error)}, status=422)
+    item = Budget(user_id=request.current_user.id, **values)
     db.session.add(item)
     db.session.commit()
     return _response(_budget_data(item), status=201)
@@ -168,14 +162,12 @@ def budget_detail(item_id):
         db.session.delete(item)
         db.session.commit()
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    for key in ("name", "category", "period", "warning_threshold", "rollover"):
-        if key in data:
-            setattr(item, key, data[key])
-    if "amount" in data:
-        item.amount, error = _decimal(data["amount"], "amount")
-        if error:
-            return _response(errors=error, status=422)
+    try:
+        values = budget_values(request.get_json(silent=True), existing=item)
+    except ValueError as error:
+        return _response(errors={"budget": str(error)}, status=422)
+    for key, value in values.items():
+        setattr(item, key, value)
     db.session.commit()
     return _response(_budget_data(item))
 
@@ -187,17 +179,11 @@ def list_goals():
 
 @api.post("/goals")
 def create_goal():
-    data = request.get_json(silent=True) or {}
-    target, error = _decimal(data.get("target_amount"), "target_amount")
-    if error or not data.get("name"):
-        return _response(errors=error or {"name": "Name is required."}, status=422)
-    deadline, error = _date(data.get("deadline"), "deadline") if data.get("deadline") else (None, None)
-    if error:
-        return _response(errors=error, status=422)
-    saved, error = _decimal(data.get("saved_amount", 0), "saved_amount", allow_zero=True)
-    if error:
-        return _response(errors=error, status=422)
-    item = Goal(user_id=request.current_user.id, name=data["name"], target_amount=target, saved_amount=saved, deadline=deadline)
+    try:
+        values = goal_values(request.get_json(silent=True))
+    except ValueError as error:
+        return _response(errors={"goal": str(error)}, status=422)
+    item = Goal(user_id=request.current_user.id, **values)
     db.session.add(item)
     db.session.commit()
     return _response(_goal_data(item), status=201)
@@ -212,14 +198,12 @@ def goal_detail(item_id):
         db.session.delete(item)
         db.session.commit()
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    for key in ("name", "archived"):
-        if key in data:
-            setattr(item, key, data[key])
-    if "target_amount" in data:
-        item.target_amount, error = _decimal(data["target_amount"], "target_amount")
-        if error:
-            return _response(errors=error, status=422)
+    try:
+        values = goal_values(request.get_json(silent=True), existing=item)
+    except ValueError as error:
+        return _response(errors={"goal": str(error)}, status=422)
+    for key, value in values.items():
+        setattr(item, key, value)
     db.session.commit()
     return _response(_goal_data(item))
 
@@ -229,17 +213,14 @@ def goal_contribution(item_id):
     goal = Goal.query.filter_by(id=item_id, user_id=request.current_user.id).first()
     if goal is None:
         return _response(errors={"resource": "Goal not found."}, status=404)
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    if error:
-        return _response(errors=error, status=422)
-    contribution_date, error = _date(data.get("date"), "date")
-    if error:
-        return _response(errors=error, status=422)
-    item = GoalContribution(user_id=request.current_user.id, goal=goal, amount=amount, date=contribution_date, note=data.get("note"))
-    db.session.add(item)
-    db.session.commit()
-    return _response({"id": item.id, "goal_id": goal.id, "amount": str(amount)}, status=201)
+    try:
+        item = add_contribution(goal, request.get_json(silent=True))
+    except ValueError as error:
+        return _response(errors={"contribution": str(error)}, status=422)
+    return _response({
+        "id": item.id, "goal_id": goal.id, "amount": str(item.amount),
+        "transaction_id": item.transaction_id,
+    }, status=201)
 
 
 @api.get("/bills")

@@ -5,35 +5,16 @@ from flask import flash, g, redirect, render_template, request, session, url_for
 from ..auth.decorators import login_required
 from ..extensions import db
 from ..models import Budget
-from ..services.finance import parse_amount
-from ..services.budgets import spent_for_budget
+from ..services.budgets import budget_values, spent_for_budget
 from ..services.presenters import budget_row
 
 
 def _budget_values(form):
-    try:
-        amount = parse_amount(form.get("amount", ""))
-        warning_threshold = int(form.get("warning_threshold", "80"))
-    except ValueError:
-        raise ValueError("Enter valid budget values.") from None
-    name = form.get("name", "").strip()
-    category = form.get("category", "All").strip() or "All"
-    period = form.get("period", "monthly")
-    rollover = form.get("rollover") == "on"
-    if not name or amount <= 0:
-        raise ValueError("Budget name and amount are required.")
-    if period not in {"weekly", "monthly", "yearly"}:
-        raise ValueError("Choose a valid budget period.")
-    if not 1 <= warning_threshold <= 100:
-        raise ValueError("Warning threshold must be between 1 and 100.")
-    return {
-        "name": name,
-        "amount": amount,
-        "category": category,
-        "period": period,
-        "warning_threshold": warning_threshold,
-        "rollover": rollover,
-    }
+    return budget_values({
+        **form,
+        "category": form.get("category", "").strip() or "All",
+        "rollover": form.get("rollover") == "on",
+    })
 
 
 def register(app):

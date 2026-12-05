@@ -69,6 +69,9 @@ def transaction_values(data, *, existing=None):
         if existing is not None and existing.bill_id is not None and field in ("type", "date"):
             if value != getattr(existing, attribute):
                 raise TransactionError(field, "The type and date are fixed for a bill payment.")
+        linked = existing.goal_contribution if existing is not None and field in ("date", "amount") else None
+        if linked and ((field == "date" and value != linked.date) or (field == "amount" and value < linked.amount)):
+            raise TransactionError(field, "This change conflicts with a linked goal contribution.")
         values[attribute] = value
     return values
 

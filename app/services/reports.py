@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from ..models import Budget, Transaction
+from .budgets import budget_periods
 from .finance import account_today, period_bounds
 
 
@@ -63,16 +64,9 @@ def build_report(user_id, filter_name="current_month", start=None, end=None, *, 
 
     budget_performance = []
     for budget in Budget.query.filter_by(user_id=user_id).all():
-        spent = sum(
-            (
-                transaction.amount
-                for transaction in transactions
-                if transaction.transaction_type == "expense"
-                and (budget.category == "All" or transaction.category == budget.category)
-            ),
-            Decimal("0.00"),
-        )
-        limit = Decimal(budget.amount)
+        periods = list(budget_periods(budget, user_id, start, end))
+        spent = sum((row["spent"] for row in periods), Decimal("0.00"))
+        limit = sum((row["limit"] for row in periods), Decimal("0.00"))
         budget_performance.append(
             {
                 "name": budget.name,
@@ -80,6 +74,7 @@ def build_report(user_id, filter_name="current_month", start=None, end=None, *, 
                 "limit": limit,
                 "spent": spent,
                 "percent": int(spent / limit * 100) if limit else 0,
+                "periods": periods,
             }
         )
 
