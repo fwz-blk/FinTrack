@@ -75,11 +75,38 @@
         </tbody>
       </table>
     </div>
-    {% if pagination.pages > 1 %}<div class="page-head"><span class="muted">Page {{ pagination.page }} of {{ pagination.pages }}</span><div>{% if pagination.has_prev %}<a class="btn outline" href="{{ url_for('transactions', page=pagination.prev_num, search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">Previous</a>{% endif %} {% if pagination.has_next %}<a class="btn outline" href="{{ url_for('transactions', page=pagination.next_num, search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">Next</a>{% endif %}</div></div>{% endif %}
+    {% if pagination.pages > 1 %}
+    <nav class="transaction-pagination" aria-label="Transaction pages">
+      <span class="muted">Page {{ pagination.page }} of {{ pagination.pages }}</span>
+      <div class="transaction-page-links">
+        {% for label, target, enabled, relation in [("Previous", pagination.prev_num, pagination.has_prev, "prev"), ("Next", pagination.next_num, pagination.has_next, "next")] %}
+          {% if enabled %}
+          <a class="btn outline" rel="{{ relation }}" href="{{ url_for('transactions', page=target, search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">{{ label }}</a>
+          {% else %}
+          <button class="btn outline" type="button" disabled>{{ label }}</button>
+          {% endif %}
+        {% endfor %}
+      </div>
+    </nav>
+    {% endif %}
   </div>
   <div class="grid-2 section">
-    <form class="card" method="post" action="{{ url_for('create_category') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><h3>Add category</h3><div class="filters"><input name="name" placeholder="e.g. Health" required><button class="btn" type="submit">Add</button></div></form>
-    <form class="card" method="post" action="{{ url_for('create_account') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><h3>Add account</h3><div class="filters"><input name="name" placeholder="e.g. Savings" required><button class="btn" type="submit">Add</button></div></form>
+    <form class="card transaction-option-form" method="post" action="{{ url_for('create_category') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="new-category">Category name</label>
+      <div class="transaction-option-fields">
+        <input class="field" id="new-category" name="name" placeholder="e.g. Groceries" maxlength="80" required>
+        <button class="btn outline" type="submit">Add category</button>
+      </div>
+    </form>
+    <form class="card transaction-option-form" method="post" action="{{ url_for('create_account') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="new-account">Account name</label>
+      <div class="transaction-option-fields">
+        <input class="field" id="new-account" name="name" placeholder="e.g. Checking" maxlength="80" required>
+        <button class="btn outline" type="submit">Add account</button>
+      </div>
+    </form>
   </div>
 </section>
 {% endblock %}

@@ -795,3 +795,41 @@ a:hover { color: var(--teal-dark); }
     grid-template-columns: 1fr;
   }
 }
+
+.transaction-pagination,
+.transaction-page-links,
+.transaction-option-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.transaction-pagination {
+  justify-content: space-between;
+  padding-top: 12px;
+  font-size: 13px;
+}
+
+.transaction-page-links .btn,
+.transaction-option-fields .btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.transaction-page-links .btn {
+  min-width: 80px;
+}
+
+.transaction-option-form > label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.transaction-option-fields .field {
+  flex: 1 1 140px;
+  min-width: 0;
+}

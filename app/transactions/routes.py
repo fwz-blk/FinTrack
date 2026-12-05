@@ -75,6 +75,10 @@ def register(app):
             return redirect(url_for("transactions"))
         page = request.args.get("page", 1, type=int)
         pagination = query.paginate(page=max(1, page), per_page=10, error_out=False)
+        if pagination.page > max(1, pagination.pages):
+            filters = request.args.to_dict()
+            filters["page"] = max(1, pagination.pages)
+            return redirect(url_for("transactions", **filters))
         return render_template(
             "transactions.html",
             transactions=pagination.items,
