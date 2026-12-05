@@ -933,3 +933,12 @@ a:hover { color: var(--teal-dark); }
   margin-top: auto;
   padding-top: 10px;
 }
+
+.budget-edit {
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.budget-edit .budget-form-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+}
