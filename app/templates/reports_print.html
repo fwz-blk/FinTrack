@@ -5,11 +5,11 @@
 <main class="content">
   <h1>FinTrack Report</h1>
   <p>{{ filter_label }}: {{ start_value }} to {{ end_value }}</p>
-  <h2>Summary</h2><p>Income: {{ money(income) }} · Expenses: {{ money(expenses) }} · Savings: {{ money(income - expenses) }}</p>
+  <h2>Summary</h2><p>Income: {{ money(income) }} · Expenses: {{ money(expenses) }} · Savings: {{ money(savings) }} · Transactions: {{ transactions|length }}</p>
   <h2>Category breakdown</h2>{% for name, amount in category %}<p>{{ name }}: {{ money(amount) }}</p>{% endfor %}
   <h2>Account breakdown</h2>{% for name, amount in account %}<p>{{ name }}: {{ money(amount) }}</p>{% endfor %}
   <h2>Monthly comparison</h2>{% for row in monthly %}<p>{{ row.month }} — Income: {{ money(row.income) }}, Expenses: {{ money(row.expenses) }}, Savings: {{ money(row.savings) }}</p>{% endfor %}
-  <h2>Budget performance</h2>{% for row in budget_performance %}<p>{{ row.name }}: {{ money(row.spent) }} / {{ money(row.limit) }} ({{ row.percent }}%)</p>{% endfor %}
+  <h2>Budget performance</h2>{% for row in budget_performance %}<p>{{ row.name }}: {{ money(row.spent) }} / {{ money(row.limit) }} ({{ row.percent }}% · {{ row.status }})</p>{% endfor %}
 </main>
 </body>
 </html>

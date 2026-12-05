@@ -294,6 +294,7 @@ def api_dashboard():
         row["expenses"] = float(row["expenses"])
     for row in data["category_data"]:
         row["percent"] = float(row["percent"])
+        row["bar_percent"] = float(row["bar_percent"])
     for row in data["budget_warnings"]:
         row["remaining"] = float(row["remaining"])
     data["chart_max"] = float(data["chart_max"])
@@ -319,6 +320,18 @@ def api_reports():
         "currency": report["currency"],
         "start": report["start_value"],
         "end": report["end_value"],
+        "income": str(report["income"]),
+        "expenses": str(report["expenses"]),
+        "savings": str(report["savings"]),
+        "transaction_count": len(report["transactions"]),
+        "budget_performance": [
+            {
+                "name": row["name"], "category": row["category"],
+                "spent": str(row["spent"]), "limit": str(row["limit"]),
+                "percent": row["percent"], "status": row["status"],
+            }
+            for row in report["budget_performance"]
+        ],
         "category": [{"name": name, "amount": str(amount)} for name, amount in report["category"]],
         "account": [{"name": name, "amount": str(amount)} for name, amount in report["account"]],
         "monthly": [{key: str(value) if isinstance(value, Decimal) else value for key, value in row.items()} for row in report["monthly"]],

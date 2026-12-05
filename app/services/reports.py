@@ -1,12 +1,12 @@
 import csv
 import io
-from collections import defaultdict
-from datetime import date
 from decimal import Decimal
 
-from ..models import Budget, Transaction
+from ..models import Budget
 from .budgets import budget_periods
 from .finance import account_today, period_bounds
+from .ledger import summarize_ledger
+from .presenters import budget_row
 
 
 def report_range(filter_name="current_month", start=None, end=None, today=None):
@@ -25,55 +25,22 @@ def build_report(user_id, filter_name="current_month", start=None, end=None, *, 
     if start and end:
         filter_name = "custom"
     start, end, label = report_range(filter_name, start, end, today)
-    transactions = Transaction.query.filter(
-        Transaction.user_id == user_id,
-        Transaction.date >= start,
-        Transaction.date <= end,
-    ).order_by(Transaction.date.desc(), Transaction.id.desc()).all()
-
-    category = defaultdict(Decimal)
-    account = defaultdict(Decimal)
-    months = defaultdict(lambda: {"income": Decimal("0.00"), "expenses": Decimal("0.00")})
-    for transaction in transactions:
-        if transaction.transaction_type == "expense":
-            category[transaction.category] += transaction.amount
-            account[transaction.account] += transaction.amount
-        key = transaction.date.replace(day=1)
-        months[key]["income" if transaction.transaction_type == "income" else "expenses"] += transaction.amount
-
-    monthly = []
-    current = start.replace(day=1)
-    last = end.replace(day=1)
-    while current <= last:
-        values = months[current]
-        monthly.append(
-            {
-                "month": current.strftime("%b %Y"),
-                "income": values["income"],
-                "expenses": values["expenses"],
-                "savings": values["income"] - values["expenses"],
-            }
-        )
-        if current == last:
-            break
-        current = (
-            date(current.year + 1, 1, 1)
-            if current.month == 12
-            else date(current.year, current.month + 1, 1)
-        )
-
+    ledger = summarize_ledger(user_id, start, end)
     budget_performance = []
     for budget in Budget.query.filter_by(user_id=user_id).all():
         periods = list(budget_periods(budget, user_id, start, end))
         spent = sum((row["spent"] for row in periods), Decimal("0.00"))
         limit = sum((row["limit"] for row in periods), Decimal("0.00"))
+        presentation = budget_row(budget, spent, limit, currency)
         budget_performance.append(
             {
                 "name": budget.name,
                 "category": budget.category,
                 "limit": limit,
                 "spent": spent,
-                "percent": int(spent / limit * 100) if limit else 0,
+                "percent": presentation["percent"],
+                "tone": presentation["tone"],
+                "status": presentation["status"],
                 "periods": periods,
             }
         )
@@ -86,13 +53,8 @@ def build_report(user_id, filter_name="current_month", start=None, end=None, *, 
         "end": end,
         "start_value": start.isoformat(),
         "end_value": end.isoformat(),
-        "transactions": transactions,
-        "category": sorted(category.items(), key=lambda item: item[1], reverse=True),
-        "account": sorted(account.items(), key=lambda item: item[1], reverse=True),
-        "monthly": monthly,
+        **ledger,
         "budget_performance": budget_performance,
-        "income": sum((item["income"] for item in monthly), Decimal("0.00")),
-        "expenses": sum((item["expenses"] for item in monthly), Decimal("0.00")),
     }
 
 
@@ -102,6 +64,14 @@ def report_csv(report):
     writer.writerow(["FinTrack report", report["filter_label"]])
     writer.writerow(["Date range", report["start_value"], report["end_value"]])
     writer.writerow(["Currency", report["currency"]])
+    writer.writerow([])
+    writer.writerows([
+        ["Summary", "Value"],
+        ["Income", report["income"]],
+        ["Expenses", report["expenses"]],
+        ["Savings", report["savings"]],
+        ["Transactions", len(report["transactions"])],
+    ])
     writer.writerow([])
     writer.writerow(["Category breakdown", "Amount"])
     writer.writerows(report["category"])
@@ -113,9 +83,9 @@ def report_csv(report):
     for row in report["monthly"]:
         writer.writerow([row["month"], row["income"], row["expenses"], row["savings"]])
     writer.writerow([])
-    writer.writerow(["Budget", "Category", "Limit", "Spent", "Percent"])
+    writer.writerow(["Budget", "Category", "Limit", "Spent", "Percent", "Status"])
     for row in report["budget_performance"]:
-        writer.writerow([row["name"], row["category"], row["limit"], row["spent"], row["percent"]])
+        writer.writerow([row["name"], row["category"], row["limit"], row["spent"], row["percent"], row["status"]])
     return output.getvalue()
 
 
@@ -138,7 +108,7 @@ def report_pdf(report):
 
     def add_table(title, rows):
         story.append(Paragraph(title, styles["Heading2"]))
-        story.append(Table(rows, style=TableStyle([
+        story.append(Table(rows, repeatRows=1, style=TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#243447")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
@@ -147,10 +117,10 @@ def report_pdf(report):
         ])))
         story.append(Spacer(1, 10))
 
-    add_table("Summary", [["Metric", "Amount"], ["Income", str(report["income"])], ["Expenses", str(report["expenses"])], ["Savings", str(report["income"] - report["expenses"])]])
+    add_table("Summary", [["Metric", "Amount"], ["Income", str(report["income"])], ["Expenses", str(report["expenses"])], ["Savings", str(report["savings"])], ["Transactions", str(len(report["transactions"]))]])
     add_table("Category breakdown", [["Category", "Amount"]] + [[name, str(amount)] for name, amount in report["category"]])
     add_table("Account breakdown", [["Account", "Amount"]] + [[name, str(amount)] for name, amount in report["account"]])
     add_table("Monthly comparison and savings trend", [["Month", "Income", "Expenses", "Savings"]] + [[row["month"], str(row["income"]), str(row["expenses"]), str(row["savings"])] for row in report["monthly"]])
-    add_table("Budget performance", [["Budget", "Category", "Limit", "Spent", "Percent"]] + [[row["name"], row["category"], str(row["limit"]), str(row["spent"]), f"{row['percent']}%"] for row in report["budget_performance"]])
+    add_table("Budget performance", [["Budget", "Category", "Limit", "Spent", "Percent", "Status"]] + [[row["name"], row["category"], str(row["limit"]), str(row["spent"]), f"{row['percent']}%", row["status"]] for row in report["budget_performance"]])
     document.build(story)
     return output.getvalue()

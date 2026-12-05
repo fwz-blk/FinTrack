@@ -477,10 +477,17 @@ def test_finance_rules_agree_across_forms_api_and_exports(client, monkeypatch):
     report = client.get("/api/v1/reports").json["data"]
     assert dashboard["totals"]["expenses"] == "₹250.10"
     assert (report["start"], report["end"]) == ("2027-01-01", "2027-01-31")
-    assert report["monthly"][0]["expenses"] == "250.10"
+    assert report["monthly"][0]["expenses"] == report["expenses"] == "250.10"
+    assert report["savings"] == "-250.10"
+    assert report["transaction_count"] == 1
+    assert dashboard["monthly_data"][0]["expenses"] == 250.10
+    assert dashboard["category_data"][0]["bar_percent"] == 100
     for path in ("/dashboard", "/reports", "/reports/print", "/transactions"):
         assert "₹250.10" in client.get(path).get_data(as_text=True)
-    assert b"Currency,INR" in client.get("/reports/export.csv").data
+    report_csv = client.get("/reports/export.csv").data
+    assert b"Currency,INR" in report_csv
+    assert b"Expenses,250.10" in report_csv
+    assert b"Savings,-250.10" in report_csv
     assert b"250.10,Food,Bank,,False,INR" in client.get("/transactions/export").data
     for path in ("/dashboard", "/reports"):
         assert client.get(f"{path}?start=2027-01-01").status_code == 400

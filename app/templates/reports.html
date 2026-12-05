@@ -21,7 +21,7 @@
   <div class="cards four">
     <article class="card metric"><span class="label">Income</span><strong>{{ money(income) }}</strong></article>
     <article class="card metric red"><span class="label">Expenses</span><strong>{{ money(expenses) }}</strong></article>
-    <article class="card metric"><span class="label">Savings</span><strong>{{ money(income - expenses) }}</strong></article>
+    <article class="card metric"><span class="label">Savings</span><strong>{{ money(savings) }}</strong></article>
     <article class="card metric"><span class="label">Transactions</span><strong>{{ transactions|length }}</strong></article>
   </div>
   <div class="grid-2">
@@ -29,6 +29,6 @@
     <article class="card"><h3>Account breakdown</h3>{% for name, amount in account %}<p><b>{{ name }}</b><span style="float:right">{{ money(amount) }}</span></p>{% else %}<p class="muted">No account spending in this period.</p>{% endfor %}</article>
   </div>
   <article class="card section"><h3>Monthly income, expenses and savings trend</h3>{% for row in monthly %}<p><b style="display:inline-block;width:90px">{{ row.month }}</b> Income {{ money(row.income) }} · Expenses {{ money(row.expenses) }} · Savings {{ money(row.savings) }}</p>{% else %}<p class="muted">No monthly data.</p>{% endfor %}</article>
-  <article class="card section"><h3>Budget performance</h3>{% for row in budget_performance %}<p><b>{{ row.name }}</b> ({{ row.category }}) — {{ money(row.spent) }} / {{ money(row.limit) }} <span style="float:right">{{ row.percent }}%</span></p><div class="progress {% if row.percent >= 100 %}red{% endif %}"><span style="width:{{ [row.percent, 100]|min }}%"></span></div>{% else %}<p class="muted">Create a budget to see performance.</p>{% endfor %}</article>
+  <article class="card section"><h3>Budget performance</h3>{% for row in budget_performance %}<p><b>{{ row.name }}</b> ({{ row.category }}) — {{ money(row.spent) }} / {{ money(row.limit) }} <span style="float:right">{{ row.percent }}% · {{ row.status }}</span></p><div class="progress {{ row.tone }}"><span style="width:{{ [row.percent, 100]|min }}%"></span></div>{% else %}<p class="muted">Create a budget to see performance.</p>{% endfor %}</article>
 </section>
 {% endblock %}
