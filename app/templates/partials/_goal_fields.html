@@ -1,0 +1,14 @@
+<div class="budget-form-fields">
+  <label>Name
+    <input class="field" name="name" value="{{ goal.name if goal else '' }}" placeholder="e.g. Emergency fund" maxlength="120" required>
+  </label>
+  <label>Target amount
+    <input class="field" name="target_amount" type="number" min="0.01" step="0.01" value="{{ goal.target_amount if goal else '' }}" required>
+  </label>
+  <label>Starting balance
+    <input class="field" name="saved_amount" type="number" min="0" step="0.01" value="{{ goal.saved_amount if goal else 0 }}" required>
+  </label>
+  <label>Target date (optional)
+    <input class="field" name="deadline" type="date" value="{{ goal.deadline.isoformat() if goal and goal.deadline else '' }}">
+  </label>
+</div>
