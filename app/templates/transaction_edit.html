@@ -40,7 +40,7 @@
       <label for="edit-note">Note</label>
       <input id="edit-note" class="field" name="note" value="{{ transaction.note or '' }}">
     </div>
-    <label class="transaction-checkbox">
+    <label class="checkbox-label">
       <input type="checkbox" name="recurring" {% if transaction.recurring %}checked{% endif %}> Mark as recurring
     </label>
     <section class="transaction-receipt" aria-labelledby="transaction-receipt-title">
@@ -48,7 +48,7 @@
       {% if transaction.attachment_filename %}
       <div class="transaction-receipt-actions">
         <a class="btn outline" href="{{ url_for('transaction_attachment', transaction_id=transaction.id) }}">Download receipt</a>
-        <label class="transaction-checkbox"><input name="remove_receipt" type="checkbox"> Remove on save</label>
+        <label class="checkbox-label"><input name="remove_receipt" type="checkbox"> Remove on save</label>
       </div>
       {% endif %}
       <label for="edit-attachment">{{ 'Replace receipt' if transaction.attachment_filename else 'Attach a receipt' }}</label>
