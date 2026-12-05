@@ -1,10 +1,10 @@
-import calendar
-from collections import defaultdict
-from datetime import date, datetime
 from decimal import Decimal
 
-from ..models import Budget, Goal, Transaction
-from .budgets import period_bounds
+from ..models import Budget, Goal
+from .budgets import spent_for_budget
+from .finance import account_today, money, period_bounds
+from .ledger import summarize_ledger
+from .presenters import budget_row, goal_row
 
 
 PERIODS = {
@@ -15,140 +15,65 @@ PERIODS = {
 }
 
 
-def _month_start(value):
-    return value.replace(day=1)
-
-
-def _month_end(value):
-    return value.replace(day=calendar.monthrange(value.year, value.month)[1])
-
-
 def dashboard_range(period, start=None, end=None, today=None):
-    today = today or date.today()
+    today = today or account_today("UTC")
     if start and end:
-        return start, end, "Custom range"
-    if period == "this_week":
-        start, end = period_bounds("weekly", today)
-    elif period == "this_year":
-        start, end = date(today.year, 1, 1), date(today.year, 12, 31)
-    elif period == "all_time":
-        return None, None, PERIODS["all_time"]
-    else:
-        period = "this_month"
-        start, end = _month_start(today), _month_end(today)
-    return start, end, PERIODS[period]
+        return min(start, end), max(start, end), "Custom range"
+    if period == "all_time":
+        return None, None, PERIODS[period]
+    interval = {"this_week": "weekly", "this_year": "yearly"}.get(period, "monthly")
+    start, end = period_bounds(interval, today)
+    return start, end, PERIODS.get(period, PERIODS["this_month"])
 
 
-def _currency_symbol(currency):
-    return {"EUR": "€", "GBP": "£", "INR": "₹"}.get(currency, "$")
-
-
-def _money(amount, symbol):
-    return f"{symbol}{amount:,.2f}"
-
-
-def _month_series(transactions, start, end):
-    if not transactions:
-        return []
-    first = _month_start(start or min(item.date for item in transactions))
-    last = _month_start(end or max(item.date for item in transactions))
-    values = defaultdict(lambda: {"income": Decimal("0.00"), "expenses": Decimal("0.00")})
-    for transaction in transactions:
-        key = _month_start(transaction.date)
-        values[key][
-            "income" if transaction.transaction_type == "income" else "expenses"
-        ] += transaction.amount
-    result = []
-    current = first
-    while current <= last:
-        result.append(
-            {
-                "label": current.strftime("%b %Y"),
-                "income": float(values[current]["income"]),
-                "expenses": float(values[current]["expenses"]),
-            }
-        )
-        current = (
-            date(current.year + 1, 1, 1)
-            if current.month == 12
-            else date(current.year, current.month + 1, 1)
-        )
-    return result
-
-
-def calculate_dashboard(user_id, currency="USD", period="this_month", start=None, end=None):
-    if start and end and start > end:
-        start, end = end, start
+def calculate_dashboard(user_id, currency="USD", period="this_month", start=None, end=None, today=None, *, show_budget_alerts=True):
+    today = today or account_today("UTC")
     if not (start and end) and period not in PERIODS:
         period = "this_month"
-    start, end, period_label = dashboard_range(period, start, end)
-    query = Transaction.query.filter_by(user_id=user_id)
-    if start:
-        query = query.filter(Transaction.date >= start, Transaction.date <= end)
-    transactions = query.order_by(Transaction.date.desc(), Transaction.id.desc()).all()
-    income = sum(
-        (item.amount for item in transactions if item.transaction_type == "income"),
-        Decimal("0.00"),
-    )
-    expenses = sum(
-        (item.amount for item in transactions if item.transaction_type == "expense"),
-        Decimal("0.00"),
-    )
-    balance = income - expenses
+    start, end, period_label = dashboard_range(period, start, end, today)
+    ledger = summarize_ledger(user_id, start, end)
+    transactions = ledger["transactions"]
+    income, expenses, balance = ledger["income"], ledger["expenses"], ledger["savings"]
     savings_rate = (balance / income * 100) if income else Decimal("0.00")
-    symbol = _currency_symbol(currency)
-
-    categories = defaultdict(Decimal)
-    for item in transactions:
-        if item.transaction_type == "expense":
-            categories[item.category] += item.amount
-    category_total = sum(categories.values(), Decimal("0.00"))
     category_data = [
         {
             "name": name,
-            "amount": _money(amount, symbol),
-            "percent": int(amount / category_total * 100) if category_total else 0,
+            "amount": money(amount, currency),
+            "percent": round(amount / expenses * 100, 2),
+            "bar_percent": amount / expenses * 100,
         }
-        for name, amount in sorted(categories.items(), key=lambda entry: entry[1], reverse=True)
+        for name, amount in ledger["category"]
+        if expenses
     ]
 
     budgets = []
-    for budget in Budget.query.filter_by(user_id=user_id).all():
-        spent = sum(
-            (
-                item.amount
-                for item in transactions
-                if item.transaction_type == "expense"
-                and (budget.category == "All" or item.category == budget.category)
-            ),
-            Decimal("0.00"),
-        )
-        limit = Decimal(budget.amount)
-        percent = int(spent / limit * 100) if limit else 0
-        if percent >= budget.warning_threshold:
-            budgets.append(
-                {
-                    "name": budget.name,
-                    "percent": percent,
-                    "tone": "red" if percent >= 100 else "orange",
-                }
-            )
+    if show_budget_alerts:
+        for budget in Budget.query.filter_by(user_id=user_id).order_by(Budget.id.desc()).all():
+            spent, limit = spent_for_budget(budget, user_id, today)
+            row = budget_row(budget, spent, limit, currency)
+            if row["status"] != "On track":
+                budgets.append(row)
 
     goals = []
-    for goal in Goal.query.filter_by(user_id=user_id, archived=False).all():
-        contributions = sum(
-            (
-                contribution.amount
-                for contribution in goal.contributions
-                if not start or start <= contribution.date <= end
-            ),
-            Decimal("0.00"),
-        )
-        saved = goal.saved_amount + contributions
-        percent = int(saved / goal.target_amount * 100) if goal.target_amount else 0
-        goals.append({"name": goal.name, "percent": min(100, percent)})
+    for goal in Goal.query.filter_by(user_id=user_id, archived=False).order_by(Goal.id.desc()).all():
+        row = goal_row(goal, currency, today)
+        goals.append({
+            "name": row["name"],
+            "percent": row["progress_percent"],
+            "amount": row["amount"],
+            "tone": row["tone"],
+        })
 
-    monthly_data = _month_series(transactions, start, end)
+    monthly_data = [
+        {
+            "label": row["month"],
+            "income": row["income"],
+            "expenses": row["expenses"],
+            "income_display": money(row["income"], currency),
+            "expenses_display": money(row["expenses"], currency),
+        }
+        for row in ledger["monthly"]
+    ]
     return {
         "period": period,
         "period_label": period_label,
@@ -157,9 +82,9 @@ def calculate_dashboard(user_id, currency="USD", period="this_month", start=None
         "has_data": bool(transactions),
         "transactions": transactions,
         "totals": {
-            "balance": _money(balance, symbol),
-            "income": _money(income, symbol),
-            "expenses": _money(expenses, symbol),
+            "balance": money(balance, currency),
+            "income": money(income, currency),
+            "expenses": money(expenses, currency),
             "savings_rate": f"{savings_rate:.1f}%",
         },
         "category_data": category_data,
@@ -174,12 +99,3 @@ def calculate_dashboard(user_id, currency="USD", period="this_month", start=None
         "budget_warnings": budgets,
         "goal_progress": goals,
     }
-
-
-def parse_date(value):
-    if not value:
-        return None
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
-    except ValueError:
-        return None

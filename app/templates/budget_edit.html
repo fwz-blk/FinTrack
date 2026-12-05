@@ -3,14 +3,46 @@
 {% block title %}Edit Budget — FinTrack{% endblock %}
 {% block page_title %}Edit Budget{% endblock %}
 {% block content %}
-<section class="content"><div class="page-head"><div><h2>Edit budget</h2><p>Update your limit and warning settings</p></div><a class="btn outline" href="{{ url_for('budgets') }}">Back</a></div>
-<form class="card" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="field-wrap"><label>Name</label><input class="field" name="name" value="{{ budget.name }}" required></div>
-  <div class="field-wrap"><label>Limit amount</label><input class="field" name="amount" type="number" min="0.01" step="0.01" value="{{ budget.amount }}" required></div>
-  <div class="field-wrap"><label>Category</label><input class="field" name="category" list="category-options" value="{{ budget.category }}" required><datalist id="category-options">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist></div>
-  <div class="field-wrap"><label>Period</label><select class="field" name="period"><option value="weekly" {% if budget.period == "weekly" %}selected{% endif %}>Weekly</option><option value="monthly" {% if budget.period == "monthly" %}selected{% endif %}>Monthly</option><option value="yearly" {% if budget.period == "yearly" %}selected{% endif %}>Yearly</option></select></div>
-  <div class="field-wrap"><label>Warning threshold (%)</label><input class="field" name="warning_threshold" type="number" min="1" max="100" value="{{ budget.warning_threshold }}" required></div>
-  <label><input type="checkbox" name="rollover" {% if budget.rollover %}checked{% endif %}> Rollover unused amount</label>
-  <p><button class="btn" type="submit">Save changes</button></p>
-</form></section>
+<section class="content">
+  <div class="budget-edit">
+    <div class="page-head">
+      <h2>Edit budget</h2>
+      <a class="btn outline" href="{{ url_for('budgets') }}">Back to budgets</a>
+    </div>
+    <form class="card budget-form" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="budget-form-fields">
+        <label>Name
+          <input class="field" name="name" value="{{ budget.name }}" maxlength="80" required>
+        </label>
+        <label>Spending limit
+          <input class="field" name="amount" type="number" min="0.01" step="0.01" value="{{ budget.amount }}" required>
+        </label>
+        <label>Category
+          <input class="field" name="category" list="budget-category-options" value="{{ budget.category }}" maxlength="80" required>
+        </label>
+        <datalist id="budget-category-options">
+          <option value="All">All categories</option>
+          {% for category in categories if category != "All" %}<option value="{{ category }}">{% endfor %}
+        </datalist>
+        <label>Period
+          <select class="field" name="period">
+            {% for period in ("weekly", "monthly", "yearly") %}
+            <option value="{{ period }}" {% if budget.period == period %}selected{% endif %}>{{ period|capitalize }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Warn at (%)
+          <input class="field" name="warning_threshold" type="number" min="1" max="100" value="{{ budget.warning_threshold }}" required>
+        </label>
+      </div>
+      <div class="budget-form-footer">
+        <label class="checkbox-label">
+          <input type="checkbox" name="rollover" {% if budget.rollover %}checked{% endif %}> Carry over unused budget
+        </label>
+        <button class="btn" type="submit">Save changes</button>
+      </div>
+    </form>
+  </div>
+</section>
 {% endblock %}

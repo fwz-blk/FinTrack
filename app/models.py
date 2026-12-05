@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from .extensions import db
+from .services.finance import money
 
 
 class User(db.Model):
@@ -42,7 +43,10 @@ class User(db.Model):
 
 class Transaction(db.Model):
     __tablename__ = "transactions"
-    __table_args__ = (db.Index("ix_transactions_user_date", "user_id", "date"),)
+    __table_args__ = (
+        db.Index("ix_transactions_user_date", "user_id", "date"),
+        db.Index("uq_transactions_bill_date", "bill_id", "date", unique=True),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
@@ -58,6 +62,7 @@ class Transaction(db.Model):
 
     user = db.relationship("User", back_populates="transactions")
     bill = db.relationship("Bill", back_populates="transactions")
+    goal_contribution = db.relationship("GoalContribution", back_populates="transaction", uselist=False)
 
     @property
     def type(self):
@@ -70,7 +75,7 @@ class Transaction(db.Model):
     @property
     def amount_display(self):
         sign = "+" if self.transaction_type == "income" else "-"
-        return f"{sign}${self.amount:,.2f}"
+        return sign + money(self.amount, self.user.currency if self.user else "USD")
 
     @property
     def date_display(self):
@@ -111,6 +116,7 @@ class Bill(db.Model):
     name = db.Column(db.String(120), nullable=False)
     amount = db.Column(db.Numeric(10, 2), nullable=False)
     due_date = db.Column(db.Date, nullable=False)
+    anchor_day = db.Column(db.Integer)
     recurrence = db.Column(db.String(20), nullable=False, default="monthly")
     category = db.Column(db.String(80), nullable=False)
     account = db.Column(db.String(80), nullable=False)
@@ -167,6 +173,9 @@ class Goal(db.Model):
 
 class GoalContribution(db.Model):
     __tablename__ = "goal_contributions"
+    __table_args__ = (
+        db.Index("uq_goal_contributions_transaction", "transaction_id", unique=True),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
@@ -178,4 +187,4 @@ class GoalContribution(db.Model):
 
     user = db.relationship("User", back_populates="goal_contributions")
     goal = db.relationship("Goal", back_populates="contributions")
-    transaction = db.relationship("Transaction")
+    transaction = db.relationship("Transaction", back_populates="goal_contribution")

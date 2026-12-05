@@ -10,51 +10,103 @@
   </div>
   {% with messages = get_flashed_messages() %}{% if messages %}<p class="form-message">{{ messages[0] }}</p>{% endif %}{% endwith %}
   <div class="card">
-    <form class="filters" method="get">
-      <input name="search" value="{{ search }}" placeholder="⌕ Search notes, categories, accounts">
-      <select name="category"><option value="">All categories</option>{% for category in categories %}<option {% if selected_category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select>
-      <select name="account"><option value="">All accounts</option>{% for account in accounts %}<option {% if selected_account == account %}selected{% endif %}>{{ account }}</option>{% endfor %}</select>
-      <select name="type"><option value="">All types</option><option value="income" {% if selected_type == "income" %}selected{% endif %}>Income</option><option value="expense" {% if selected_type == "expense" %}selected{% endif %}>Expense</option></select>
-      <input name="date_from" type="date" value="{{ date_from }}" aria-label="From date">
-      <input name="date_to" type="date" value="{{ date_to }}" aria-label="To date">
-      <input name="min_amount" type="number" step="0.01" min="0" value="{{ min_amount }}" placeholder="Min amount">
-      <input name="max_amount" type="number" step="0.01" min="0" value="{{ max_amount }}" placeholder="Max amount">
-      <button class="btn" type="submit">Filter</button>
+    <form class="transaction-filters" method="get" action="{{ url_for('transactions') }}" aria-label="Filter transactions">
+      <div class="transaction-filter-fields">
+        <label>Search
+          <input class="field" name="search" type="search" value="{{ search }}" placeholder="Notes, categories, accounts">
+        </label>
+        <label>Category
+          <select class="field" name="category"><option value="">All categories</option>{% for category in categories %}<option {% if selected_category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select>
+        </label>
+        <label>Account
+          <select class="field" name="account"><option value="">All accounts</option>{% for account in accounts %}<option {% if selected_account == account %}selected{% endif %}>{{ account }}</option>{% endfor %}</select>
+        </label>
+        <label>Type
+          <select class="field" name="type"><option value="">All types</option><option value="income" {% if selected_type == "income" %}selected{% endif %}>Income</option><option value="expense" {% if selected_type == "expense" %}selected{% endif %}>Expense</option></select>
+        </label>
+        <label>From date
+          <input class="field" name="date_from" type="date" value="{{ date_from }}">
+        </label>
+        <label>To date
+          <input class="field" name="date_to" type="date" value="{{ date_to }}">
+        </label>
+        <label>Minimum amount
+          <input class="field" name="min_amount" type="number" step="0.01" min="0" value="{{ min_amount }}" placeholder="0.00">
+        </label>
+        <label>Maximum amount
+          <input class="field" name="max_amount" type="number" step="0.01" min="0" value="{{ max_amount }}" placeholder="No limit">
+        </label>
+      </div>
+      <div class="transaction-filter-actions">
+        {% if search or selected_category or selected_account or selected_type or date_from or date_to or min_amount or max_amount %}
+        <a class="btn outline" href="{{ url_for('transactions') }}">Clear filters</a>
+        {% endif %}
+        <button class="btn" type="submit">Apply filters</button>
+      </div>
     </form>
-    <div class="filters">
+    <div class="transaction-actions">
       <form id="bulk-form" method="post" action="{{ url_for('bulk_delete_transactions') }}" onsubmit="return confirm('Delete the selected transactions?')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn danger" type="submit">Delete selected</button>
       </form>
-      <a class="btn outline" href="{{ url_for('export_transactions', search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">⇩ Export CSV</a>
-      <form method="post" action="{{ url_for('import_transactions') }}" enctype="multipart/form-data">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="file" name="file" accept=".csv" required>
-        <button class="btn outline" type="submit">Import CSV</button>
-      </form>
+      <div class="transaction-csv-actions" role="group" aria-label="CSV actions">
+        <a class="btn outline" href="{{ url_for('export_transactions', search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">Export CSV</a>
+        <form class="transaction-csv-import" method="post" action="{{ url_for('import_transactions') }}" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input class="transaction-file" type="file" name="file" accept=".csv,text/csv" aria-label="CSV file to import" required>
+          <button class="btn" type="submit">Import CSV</button>
+        </form>
+      </div>
     </div>
     <div class="table-card table-responsive">
       <table class="transactions">
         <thead><tr>{% for heading in ["", "Type", "Date", "Category", "Account", "Note", "Amount", "Actions"] %}<th>{{ heading }}</th>{% endfor %}</tr></thead>
         <tbody>
           {% for t in transactions %}
-          <tr data-transaction-id="{{ t.id }}">
+          <tr>
             <td><input form="bulk-form" type="checkbox" name="transaction_ids" value="{{ t.id }}" aria-label="Select transaction"></td>
             <td style="color:var(--{{ 'green' if t.kind == 'income' else 'red' }})">{{ t.type }}</td>
             <td>{{ t.date_display }}</td><td><span class="pill">{{ t.category }}</span></td><td>{{ t.account }}</td>
             <td>{{ t.note or "—" }}{% if t.recurring %} <small class="muted">↻</small>{% endif %}</td>
             <td class="amount {{ t.kind }}">{{ t.amount_display }}</td>
-            <td><a href="{{ url_for('edit_transaction', transaction_id=t.id) }}">✎</a> <form style="display:inline" method="post" action="{{ url_for('delete_transaction', transaction_id=t.id) }}" onsubmit="return confirm('Delete this transaction?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" style="color:var(--red)" aria-label="Delete transaction">▮</button></form></td>
+            <td><a href="{{ url_for('edit_transaction', transaction_id=t.id) }}" aria-label="Edit transaction">✎</a> {% if t.attachment_filename %}<a class="transaction-receipt-link" href="{{ url_for('transaction_attachment', transaction_id=t.id) }}">Receipt</a> {% endif %} <form style="display:inline" method="post" action="{{ url_for('delete_transaction', transaction_id=t.id) }}" onsubmit="return confirm('Delete this transaction?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" style="color:var(--red)" aria-label="Delete transaction">▮</button></form></td>
           </tr>
           {% else %}<tr><td colspan="8" class="muted">No transactions match these filters.</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
-    {% if pagination.pages > 1 %}<div class="page-head"><span class="muted">Page {{ pagination.page }} of {{ pagination.pages }}</span><div>{% if pagination.has_prev %}<a class="btn outline" href="{{ url_for('transactions', page=pagination.prev_num, search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">Previous</a>{% endif %} {% if pagination.has_next %}<a class="btn outline" href="{{ url_for('transactions', page=pagination.next_num, search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">Next</a>{% endif %}</div></div>{% endif %}
+    {% if pagination.pages > 1 %}
+    <nav class="transaction-pagination" aria-label="Transaction pages">
+      <span class="muted">Page {{ pagination.page }} of {{ pagination.pages }}</span>
+      <div class="transaction-page-links">
+        {% for label, target, enabled, relation in [("Previous", pagination.prev_num, pagination.has_prev, "prev"), ("Next", pagination.next_num, pagination.has_next, "next")] %}
+          {% if enabled %}
+          <a class="btn outline" rel="{{ relation }}" href="{{ url_for('transactions', page=target, search=search, category=selected_category, account=selected_account, type=selected_type, date_from=date_from, date_to=date_to, min_amount=min_amount, max_amount=max_amount) }}">{{ label }}</a>
+          {% else %}
+          <button class="btn outline" type="button" disabled>{{ label }}</button>
+          {% endif %}
+        {% endfor %}
+      </div>
+    </nav>
+    {% endif %}
   </div>
   <div class="grid-2 section">
-    <form class="card" method="post" action="{{ url_for('create_category') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><h3>Add category</h3><div class="filters"><input name="name" placeholder="e.g. Health" required><button class="btn" type="submit">Add</button></div></form>
-    <form class="card" method="post" action="{{ url_for('create_account') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><h3>Add account</h3><div class="filters"><input name="name" placeholder="e.g. Savings" required><button class="btn" type="submit">Add</button></div></form>
+    <form class="card transaction-option-form" method="post" action="{{ url_for('create_category') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="new-category">Category name</label>
+      <div class="transaction-option-fields">
+        <input class="field" id="new-category" name="name" placeholder="e.g. Groceries" maxlength="80" required>
+        <button class="btn outline" type="submit">Add category</button>
+      </div>
+    </form>
+    <form class="card transaction-option-form" method="post" action="{{ url_for('create_account') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="new-account">Account name</label>
+      <div class="transaction-option-fields">
+        <input class="field" id="new-account" name="name" placeholder="e.g. Checking" maxlength="80" required>
+        <button class="btn outline" type="submit">Add account</button>
+      </div>
+    </form>
   </div>
 </section>
 {% endblock %}

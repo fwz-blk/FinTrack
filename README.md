@@ -8,7 +8,7 @@ FinTrack is a multi-user personal finance manager built with Flask, Jinja templa
 - Transaction CRUD, filtering, pagination, CSV import/export, recurring flags, attachments, and ownership protection
 - Budgets with category spending, periods, warning thresholds, and rollover support
 - Savings goals with contributions, progress tracking, target dates, archive/restore, and completion state
-- Recurring bills with due dates, paid state, generated transactions, and duplicate prevention
+- Recurring bills with due dates, explicit payments, linked expenses, and duplicate prevention
 - Reports with date filters, category/account breakdowns, CSV/PDF export, and print view
 - Settings for profile, password, preferences, data export, anonymization, and account deletion
 - CSRF protection, secure sessions, password hashing, rate limits, audit logging, ownership checks, and friendly error pages
@@ -52,6 +52,16 @@ flask --app app seed-demo
 
 The demo credentials are maintained for the presentation environment and should not be reused in production.
 
+Create a second independent demo profile with a different dataset:
+
+```bash
+flask --app app seed-demo-secondary
+```
+
+## Demo workflow
+
+Compare Dashboard and Reports using **Current month**. Add or edit an expense to update both views and any matching budget. On Bills, **Mark paid** records the current occurrence as an expense. **Mark unpaid** reverses that occurrence; **Next occurrence** keeps the payment and opens the next due date. A goal contribution can optionally link to an existing transaction without creating another ledger entry.
+
 ## REST API
 
 Authenticated JSON endpoints are available at:
@@ -66,7 +76,7 @@ Authenticated JSON endpoints are available at:
 /api/v1/settings
 ```
 
-Interactive documentation is available at `/api/docs`; the OpenAPI contract is in `openapi.yaml`. API authentication uses the existing Flask session cookie. Write requests require the CSRF token header.
+The endpoint reference is at `/api/docs` and the OpenAPI contract is served at `/api/openapi.yaml`. Sign in to obtain the Flask session cookie. For write requests, send the `csrf_token` from an authenticated form in the `X-CSRFToken` header.
 
 ## Deployment
 

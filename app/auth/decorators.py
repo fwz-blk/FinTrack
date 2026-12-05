@@ -4,12 +4,17 @@ from flask import g, redirect, session, url_for
 
 from ..extensions import db
 from ..models import User
+from .security import stamp_matches
 
 
 def load_current_user():
     user_id = session.get("user_id")
-    g.current_user = db.session.get(User, user_id) if user_id else None
-    return g.current_user
+    user = db.session.get(User, user_id) if type(user_id) is int else None
+    if user_id is not None and (user is None or not stamp_matches(user, session.get("auth_stamp"))):
+        session.clear()
+        user = None
+    g.current_user = user
+    return user
 
 
 def login_required(view):

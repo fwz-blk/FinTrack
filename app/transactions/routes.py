@@ -1,12 +1,12 @@
 import csv
 import io
-from datetime import date
-from decimal import Decimal, InvalidOperation
-from pathlib import Path
 
 from flask import (
+    abort,
     current_app,
     flash,
+    g,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -14,91 +14,30 @@ from flask import (
     session,
     url_for,
 )
-from sqlalchemy import or_
-from werkzeug.utils import secure_filename
 
 from ..auth.decorators import login_required
 from ..extensions import db
 from ..models import Account, Category, Transaction
+from ..services.transactions import (
+    TransactionError,
+    attachment_directory,
+    delete_transactions,
+    save_transaction,
+    transaction_query,
+    transaction_values,
+)
 
-ALLOWED_EXTENSIONS = {"pdf", "png", "jpg", "jpeg", "webp"}
 
-
-def _parse_transaction(form, file_storage=None):
-    try:
-        amount = Decimal(form.get("amount", ""))
-        transaction_date = date.fromisoformat(form.get("date", ""))
-    except (InvalidOperation, ValueError):
-        raise ValueError("Enter a valid amount and date.") from None
-    transaction_type = form.get("transaction_type", "expense")
-    category = form.get("category", "").strip()
-    account = form.get("account", "").strip()
-    if amount <= 0 or transaction_type not in {"income", "expense"}:
-        raise ValueError("Enter a valid transaction.")
-    if not category or not account:
-        raise ValueError("Choose a category and account.")
-    attachment_filename = None
-    if file_storage and file_storage.filename:
-        original_name = secure_filename(file_storage.filename)
-        extension = original_name.rsplit(".", 1)[-1].lower() if "." in original_name else ""
-        if extension not in ALLOWED_EXTENSIONS:
-            raise ValueError("Attachments must be PDF, PNG, JPG, JPEG, or WEBP files.")
-        attachment_filename = original_name
-    return {
-        "transaction_type": transaction_type,
-        "amount": amount,
-        "category": category,
-        "account": account,
-        "date": transaction_date,
-        "note": form.get("note", "").strip() or None,
+def _form_values(form, *, existing=None):
+    return transaction_values({
+        "type": form.get("transaction_type", "expense"),
+        "amount": form.get("amount"),
+        "date": form.get("date"),
+        "category": form.get("category"),
+        "account": form.get("account"),
+        "note": form.get("note"),
         "recurring": form.get("recurring") == "on",
-        "attachment_filename": attachment_filename,
-    }
-
-
-def _save_attachment(file_storage, user_id, filename):
-    directory = Path(current_app.instance_path) / "uploads" / str(user_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    file_storage.save(directory / filename)
-
-
-def _query_transactions():
-    query = Transaction.query.filter_by(user_id=session["user_id"])
-    search = request.args.get("search", "").strip()
-    selected_type = request.args.get("type", "")
-    selected_category = request.args.get("category", "")
-    selected_account = request.args.get("account", "")
-    date_from = request.args.get("date_from", "")
-    date_to = request.args.get("date_to", "")
-    min_amount = request.args.get("min_amount", "")
-    max_amount = request.args.get("max_amount", "")
-    if search:
-        term = f"%{search}%"
-        query = query.filter(
-            or_(
-                Transaction.note.ilike(term),
-                Transaction.category.ilike(term),
-                Transaction.account.ilike(term),
-            )
-        )
-    if selected_type in {"income", "expense"}:
-        query = query.filter_by(transaction_type=selected_type)
-    if selected_category:
-        query = query.filter_by(category=selected_category)
-    if selected_account:
-        query = query.filter_by(account=selected_account)
-    try:
-        if date_from:
-            query = query.filter(Transaction.date >= date.fromisoformat(date_from))
-        if date_to:
-            query = query.filter(Transaction.date <= date.fromisoformat(date_to))
-        if min_amount:
-            query = query.filter(Transaction.amount >= Decimal(min_amount))
-        if max_amount:
-            query = query.filter(Transaction.amount <= Decimal(max_amount))
-    except (InvalidOperation, ValueError):
-        flash("Some filters were invalid and were ignored.")
-    return query
+    }, existing=existing)
 
 
 def register(app):
@@ -106,46 +45,44 @@ def register(app):
     @login_required
     def transactions():
         if request.method == "POST":
+            wants_json = request.accept_mimetypes.best_match(["text/html", "application/json"]) == "application/json"
             try:
-                values = _parse_transaction(request.form, request.files.get("attachment"))
-            except ValueError as error:
+                save_transaction(
+                    session["user_id"], _form_values(request.form),
+                    upload=request.files.get("attachment"),
+                )
+            except TransactionError as error:
+                if wants_json:
+                    return jsonify(error=str(error)), 422
                 flash(str(error))
                 return redirect(url_for("transactions"))
-            transaction = Transaction(user_id=session["user_id"], **values)
-            db.session.add(transaction)
-            db.session.commit()
-            attachment = request.files.get("attachment")
-            if values["attachment_filename"] and attachment:
-                _save_attachment(attachment, transaction.user_id, values["attachment_filename"])
+            except OSError:
+                current_app.logger.exception("Could not save transaction receipt")
+                message = "Could not save the receipt. Your transaction was not added."
+                if wants_json:
+                    return jsonify(error=message), 500
+                flash(message)
+                return redirect(url_for("transactions"))
             flash("Transaction added.")
+            if wants_json:
+                return jsonify(saved=True), 201
             return redirect(url_for("transactions"))
 
-        query = _query_transactions()
+        try:
+            query = transaction_query(session["user_id"], request.args)
+        except TransactionError as error:
+            flash(str(error))
+            return redirect(url_for("transactions"))
         page = request.args.get("page", 1, type=int)
-        pagination = query.order_by(
-            Transaction.date.desc(), Transaction.id.desc()
-        ).paginate(page=max(1, page), per_page=10, error_out=False)
-        user_id = session["user_id"]
-        categories = sorted(
-            {category.name for category in Category.query.filter_by(user_id=user_id)}
-            | {
-                transaction.category
-                for transaction in Transaction.query.filter_by(user_id=user_id)
-            }
-        )
-        accounts = sorted(
-            {account.name for account in Account.query.filter_by(user_id=user_id)}
-            | {
-                transaction.account
-                for transaction in Transaction.query.filter_by(user_id=user_id)
-            }
-        )
+        pagination = query.paginate(page=max(1, page), per_page=10, error_out=False)
+        if pagination.page > max(1, pagination.pages):
+            filters = request.args.to_dict()
+            filters["page"] = max(1, pagination.pages)
+            return redirect(url_for("transactions", **filters))
         return render_template(
             "transactions.html",
             transactions=pagination.items,
             pagination=pagination,
-            categories=categories,
-            accounts=accounts,
             search=request.args.get("search", ""),
             selected_type=request.args.get("type", ""),
             selected_category=request.args.get("category", ""),
@@ -164,53 +101,43 @@ def register(app):
         ).first_or_404()
         if request.method == "POST":
             try:
-                values = _parse_transaction(request.form, request.files.get("attachment"))
-            except ValueError as error:
+                save_transaction(
+                    session["user_id"], _form_values(request.form, existing=transaction), transaction=transaction,
+                    upload=request.files.get("attachment"),
+                    remove_receipt=request.form.get("remove_receipt") == "on",
+                )
+            except TransactionError as error:
                 flash(str(error))
-                return redirect(url_for("edit_transaction", transaction_id=transaction.id))
-            for key, value in values.items():
-                if value is not None:
-                    setattr(transaction, key, value)
-            db.session.commit()
-            attachment = request.files.get("attachment")
-            if values["attachment_filename"] and attachment:
-                _save_attachment(attachment, transaction.user_id, values["attachment_filename"])
+                return redirect(url_for("edit_transaction", transaction_id=transaction_id))
+            except OSError:
+                current_app.logger.exception("Could not save transaction receipt")
+                flash("Could not save the receipt. Your transaction was not changed.")
+                return redirect(url_for("edit_transaction", transaction_id=transaction_id))
             flash("Transaction updated.")
             return redirect(url_for("transactions"))
-        return render_template(
-            "transaction_edit.html",
-            transaction=transaction,
-            categories=sorted(
-                category.name
-                for category in Category.query.filter_by(user_id=session["user_id"])
-            ),
-            accounts=sorted(
-                account.name
-                for account in Account.query.filter_by(user_id=session["user_id"])
-            ),
-        )
+        return render_template("transaction_edit.html", transaction=transaction)
 
     @app.post("/transactions/<int:transaction_id>/delete")
     @login_required
     def delete_transaction(transaction_id):
-        transaction = Transaction.query.filter_by(
-            id=transaction_id, user_id=session["user_id"]
-        ).first_or_404()
-        db.session.delete(transaction)
-        db.session.commit()
+        if not delete_transactions(session["user_id"], [transaction_id]):
+            abort(404)
         flash("Transaction deleted.")
         return redirect(url_for("transactions"))
 
     @app.post("/transactions/bulk-delete")
     @login_required
     def bulk_delete_transactions():
-        ids = request.form.getlist("transaction_ids")
-        if ids:
-            Transaction.query.filter(
-                Transaction.user_id == session["user_id"], Transaction.id.in_(ids)
-            ).delete(synchronize_session=False)
-            db.session.commit()
-            flash(f"{len(ids)} transaction(s) deleted.")
+        ids = set()
+        for value in request.form.getlist("transaction_ids"):
+            try:
+                item_id = int(value)
+            except ValueError:
+                continue
+            if 0 < item_id <= 2**63 - 1:
+                ids.add(item_id)
+        count = delete_transactions(session["user_id"], ids)
+        flash(f"{count} transaction(s) deleted.")
         return redirect(url_for("transactions"))
 
     @app.get("/transactions/export")
@@ -218,8 +145,12 @@ def register(app):
     def export_transactions():
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(["date", "type", "amount", "category", "account", "note", "recurring"])
-        for transaction in _query_transactions().order_by(Transaction.date.desc()).all():
+        writer.writerow(["date", "type", "amount", "category", "account", "note", "recurring", "currency"])
+        try:
+            query = transaction_query(session["user_id"], request.args)
+        except TransactionError as error:
+            abort(400, description=str(error))
+        for transaction in query:
             writer.writerow(
                 [
                     transaction.date.isoformat(),
@@ -229,6 +160,7 @@ def register(app):
                     transaction.account,
                     transaction.note or "",
                     transaction.recurring,
+                    g.current_user.currency,
                 ]
             )
         response = app.response_class(output.getvalue(), mimetype="text/csv")
@@ -250,18 +182,17 @@ def register(app):
                 raise ValueError("CSV must include date, type, amount, category, and account columns.")
             for row in rows:
                 try:
-                    values = _parse_transaction(
-                        {
-                            "date": row["date"],
-                            "transaction_type": row["type"],
-                            "amount": row["amount"],
-                            "category": row["category"],
-                            "account": row["account"],
-                            "note": row.get("note", ""),
-                            "recurring": row.get("recurring", "").lower() == "true",
-                        }
-                    )
-                except (KeyError, ValueError, InvalidOperation):
+                    recurring = (row.get("recurring") or "").strip().lower()
+                    if recurring not in {"", "false", "true", "0", "1", "off", "on", "no", "yes"}:
+                        raise ValueError("Invalid recurring value.")
+                    currency = (row.get("currency") or "").strip().upper()
+                    if currency and currency != g.current_user.currency:
+                        raise ValueError("CSV currency differs from the account currency.")
+                    values = transaction_values({
+                        **row,
+                        "recurring": recurring in {"true", "1", "on", "yes"},
+                    })
+                except ValueError:
                     skipped += 1
                     continue
                 duplicate = Transaction.query.filter_by(
@@ -272,6 +203,7 @@ def register(app):
                     category=values["category"],
                     account=values["account"],
                     note=values["note"],
+                    recurring=values["recurring"],
                 ).first()
                 if duplicate:
                     skipped += 1
@@ -290,7 +222,9 @@ def register(app):
     @login_required
     def create_category():
         name = request.form.get("name", "").strip()
-        if name and not Category.query.filter_by(user_id=session["user_id"], name=name).first():
+        if len(name) > 80:
+            flash("Use a category name of at most 80 characters.")
+        elif name and not Category.query.filter_by(user_id=session["user_id"], name=name).first():
             db.session.add(Category(user_id=session["user_id"], name=name))
             db.session.commit()
             flash("Category added.")
@@ -300,7 +234,9 @@ def register(app):
     @login_required
     def create_account():
         name = request.form.get("name", "").strip()
-        if name and not Account.query.filter_by(user_id=session["user_id"], name=name).first():
+        if len(name) > 80:
+            flash("Use an account name of at most 80 characters.")
+        elif name and not Account.query.filter_by(user_id=session["user_id"], name=name).first():
             db.session.add(Account(user_id=session["user_id"], name=name))
             db.session.commit()
             flash("Account added.")
@@ -314,5 +250,6 @@ def register(app):
         ).first_or_404()
         if not transaction.attachment_filename:
             return ("Attachment not found", 404)
-        directory = Path(current_app.instance_path) / "uploads" / str(session["user_id"])
-        return send_from_directory(directory, transaction.attachment_filename)
+        return send_from_directory(
+            attachment_directory(session["user_id"]), transaction.attachment_filename, as_attachment=True
+        )

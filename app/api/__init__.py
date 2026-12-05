@@ -1,15 +1,24 @@
-from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
+from pathlib import Path
 
-from flask import Blueprint, jsonify, render_template, request, session
-from sqlalchemy import or_
+from flask import Blueprint, jsonify, render_template, request, send_from_directory
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from ..auth.decorators import load_current_user
+from ..auth.security import refresh_login
 from ..extensions import db
-from ..models import Bill, Budget, Goal, GoalContribution, Transaction, User
-from ..services.bills import generate_due_transactions
-from ..services.dashboard import calculate_dashboard, parse_date
-from ..services.reports import build_report, parse_report_date
+from ..models import Bill, Budget, Goal, Transaction
+from ..services.bills import advance_bill, bill_values, save_bill, set_bill_paid
+from ..services.budgets import budget_values, spent_for_budget
+from ..services.goals import add_contribution, goal_values
+from ..services.profile import profile_data, update_profile
+from ..services.presenters import budget_row, goal_row
+from ..services.dashboard import calculate_dashboard
+from ..services.finance import account_today, custom_dates, parse_date
+from ..services.reports import build_report
+from ..services.transactions import (
+    TransactionError, delete_transactions, save_transaction, transaction_query, transaction_values,
+)
 
 
 api = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -19,36 +28,13 @@ def _response(data=None, errors=None, meta=None, status=200):
     return jsonify({"data": data, "errors": errors or {}, "meta": meta or {}}), status
 
 
-def _require_user():
-    user_id = session.get("user_id")
-    if not user_id:
-        return None, _response(errors={"authentication": "Login required."}, status=401)
-    return db.session.get(User, user_id), None
-
-
-def _date(value, field):
-    try:
-        return date.fromisoformat(value), None
-    except (TypeError, ValueError):
-        return None, {field: "Use YYYY-MM-DD."}
-
-
-def _decimal(value, field):
-    try:
-        amount = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return None, {field: "Enter a valid number."}
-    if amount <= 0:
-        return None, {field: "Must be greater than zero."}
-    return amount, None
-
-
 def _transaction_data(item):
     return {
         "id": item.id,
         "date": item.date.isoformat(),
         "type": item.transaction_type,
         "amount": str(item.amount),
+        "amount_display": item.amount_display,
         "category": item.category,
         "account": item.account,
         "note": item.note,
@@ -58,7 +44,13 @@ def _transaction_data(item):
 
 
 def _budget_data(item):
+    spent, limit = spent_for_budget(item, item.user_id)
+    row = budget_row(item, spent, limit, item.user.currency)
     return {
+        "spent": str(spent),
+        "effective_limit": str(limit),
+        "status": row["status"],
+        "percent": row["percent"],
         "id": item.id,
         "name": item.name,
         "amount": str(item.amount),
@@ -72,12 +64,20 @@ def _budget_data(item):
 def _goal_data(item):
     saved = item.saved_amount + sum((entry.amount for entry in item.contributions), Decimal("0.00"))
     return {
+        "percent": goal_row(item)["progress_percent"],
         "id": item.id,
         "name": item.name,
         "target_amount": str(item.target_amount),
         "saved_amount": str(saved),
         "deadline": item.deadline.isoformat() if item.deadline else None,
         "archived": item.archived,
+        "contributions": [
+            {
+                "id": entry.id, "amount": str(entry.amount), "date": entry.date.isoformat(),
+                "note": entry.note, "transaction_id": entry.transaction_id,
+            }
+            for entry in sorted(item.contributions, key=lambda entry: (entry.date, entry.id), reverse=True)
+        ],
     }
 
 
@@ -96,98 +96,47 @@ def _bill_data(item):
 
 @api.before_request
 def authenticate_api():
-    user, error = _require_user()
-    if error:
-        return error
+    user = load_current_user()
+    if user is None:
+        return _response(errors={"authentication": "Login required."}, status=401)
     request.current_user = user
 
 
 @api.get("/transactions")
 def list_transactions():
-    query = Transaction.query.filter_by(user_id=request.current_user.id)
-    if request.args.get("type") in {"income", "expense"}:
-        query = query.filter_by(transaction_type=request.args["type"])
-    if request.args.get("category"):
-        query = query.filter_by(category=request.args["category"])
-    if request.args.get("account"):
-        query = query.filter_by(account=request.args["account"])
-    if request.args.get("search"):
-        term = f"%{request.args['search']}%"
-        query = query.filter(
-            or_(
-                Transaction.note.ilike(term),
-                Transaction.category.ilike(term),
-                Transaction.account.ilike(term),
-            )
-        )
-    if request.args.get("date_from"):
-        transaction_date, error = _date(request.args["date_from"], "date_from")
-        if error:
-            return _response(errors=error, status=422)
-        query = query.filter(Transaction.date >= transaction_date)
-    if request.args.get("date_to"):
-        transaction_date, error = _date(request.args["date_to"], "date_to")
-        if error:
-            return _response(errors=error, status=422)
-        query = query.filter(Transaction.date <= transaction_date)
-    items = query.order_by(Transaction.date.desc(), Transaction.id.desc()).all()
-    return _response([_transaction_data(item) for item in items])
+    try:
+        query = transaction_query(request.current_user.id, request.args)
+    except TransactionError as error:
+        return _response(errors={error.field: str(error)}, status=422)
+    return _response([_transaction_data(item) for item in query])
 
 
 @api.post("/transactions")
 def create_transaction():
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    if error:
-        return _response(errors=error, status=422)
-    transaction_date, error = _date(data.get("date"), "date")
-    if error:
-        return _response(errors=error, status=422)
-    if data.get("type") not in {"income", "expense"}:
-        return _response(errors={"type": "Use income or expense."}, status=422)
-    if not data.get("category") or not data.get("account"):
-        return _response(errors={"category": "Category and account are required."}, status=422)
-    item = Transaction(
-        user_id=request.current_user.id,
-        transaction_type=data["type"],
-        amount=amount,
-        category=str(data["category"]).strip(),
-        account=str(data["account"]).strip(),
-        date=transaction_date,
-        note=data.get("note"),
-        recurring=bool(data.get("recurring", False)),
-    )
-    db.session.add(item)
-    db.session.commit()
+    try:
+        values = transaction_values(request.get_json(silent=True))
+    except TransactionError as error:
+        return _response(errors={error.field: str(error)}, status=422)
+    item = save_transaction(request.current_user.id, values)
     return _response(_transaction_data(item), status=201)
 
 
 @api.route("/transactions/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def transaction_detail(item_id):
-    item = Transaction.query.filter_by(id=item_id, user_id=request.current_user.id).first()
+    user_id = request.current_user.id
+    item = Transaction.query.filter_by(id=item_id, user_id=user_id).first()
     if item is None:
         return _response(errors={"resource": "Transaction not found."}, status=404)
     if request.method == "GET":
         return _response(_transaction_data(item))
     if request.method == "DELETE":
-        db.session.delete(item)
-        db.session.commit()
+        delete_transactions(user_id, [item_id])
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    if "amount" in data:
-        item.amount, error = _decimal(data["amount"], "amount")
-        if error:
-            return _response(errors=error, status=422)
-    if "date" in data:
-        item.date, error = _date(data["date"], "date")
-        if error:
-            return _response(errors=error, status=422)
-    if "type" in data and data["type"] not in {"income", "expense"}:
-        return _response(errors={"type": "Use income or expense."}, status=422)
-    for key, attribute in (("type", "transaction_type"), ("category", "category"), ("account", "account"), ("note", "note"), ("recurring", "recurring")):
-        if key in data:
-            setattr(item, attribute, data[key])
-    db.session.commit()
+    try:
+        values = transaction_values(request.get_json(silent=True), existing=item)
+    except TransactionError as error:
+        return _response(errors={error.field: str(error)}, status=422)
+    save_transaction(user_id, values, transaction=item)
     return _response(_transaction_data(item))
 
 
@@ -198,35 +147,33 @@ def list_budgets():
 
 @api.post("/budgets")
 def create_budget():
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    if error or not data.get("name"):
-        return _response(errors=error or {"name": "Name is required."}, status=422)
-    if data.get("period", "monthly") not in {"weekly", "monthly", "yearly"}:
-        return _response(errors={"period": "Choose weekly, monthly, or yearly."}, status=422)
-    item = Budget(user_id=request.current_user.id, name=data["name"], amount=amount, category=data.get("category", "All"), period=data.get("period", "monthly"), warning_threshold=int(data.get("warning_threshold", 80)), rollover=bool(data.get("rollover", False)))
+    try:
+        values = budget_values(request.get_json(silent=True))
+    except ValueError as error:
+        return _response(errors={"budget": str(error)}, status=422)
+    item = Budget(user_id=request.current_user.id, **values)
     db.session.add(item)
     db.session.commit()
     return _response(_budget_data(item), status=201)
 
 
-@api.route("/budgets/<int:item_id>", methods=["PUT", "DELETE"])
+@api.route("/budgets/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def budget_detail(item_id):
     item = Budget.query.filter_by(id=item_id, user_id=request.current_user.id).first()
     if item is None:
         return _response(errors={"resource": "Budget not found."}, status=404)
+    if request.method == "GET":
+        return _response(_budget_data(item))
     if request.method == "DELETE":
         db.session.delete(item)
         db.session.commit()
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    for key in ("name", "category", "period", "warning_threshold", "rollover"):
-        if key in data:
-            setattr(item, key, data[key])
-    if "amount" in data:
-        item.amount, error = _decimal(data["amount"], "amount")
-        if error:
-            return _response(errors=error, status=422)
+    try:
+        values = budget_values(request.get_json(silent=True), existing=item)
+    except ValueError as error:
+        return _response(errors={"budget": str(error)}, status=422)
+    for key, value in values.items():
+        setattr(item, key, value)
     db.session.commit()
     return _response(_budget_data(item))
 
@@ -238,36 +185,33 @@ def list_goals():
 
 @api.post("/goals")
 def create_goal():
-    data = request.get_json(silent=True) or {}
-    target, error = _decimal(data.get("target_amount"), "target_amount")
-    if error or not data.get("name"):
-        return _response(errors=error or {"name": "Name is required."}, status=422)
-    deadline, error = _date(data.get("deadline"), "deadline") if data.get("deadline") else (None, None)
-    if error:
-        return _response(errors=error, status=422)
-    item = Goal(user_id=request.current_user.id, name=data["name"], target_amount=target, saved_amount=Decimal(str(data.get("saved_amount", 0))), deadline=deadline)
+    try:
+        values = goal_values(request.get_json(silent=True))
+    except ValueError as error:
+        return _response(errors={"goal": str(error)}, status=422)
+    item = Goal(user_id=request.current_user.id, **values)
     db.session.add(item)
     db.session.commit()
     return _response(_goal_data(item), status=201)
 
 
-@api.route("/goals/<int:item_id>", methods=["PUT", "DELETE"])
+@api.route("/goals/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def goal_detail(item_id):
     item = Goal.query.filter_by(id=item_id, user_id=request.current_user.id).first()
     if item is None:
         return _response(errors={"resource": "Goal not found."}, status=404)
+    if request.method == "GET":
+        return _response(_goal_data(item))
     if request.method == "DELETE":
         db.session.delete(item)
         db.session.commit()
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    for key in ("name", "archived"):
-        if key in data:
-            setattr(item, key, data[key])
-    if "target_amount" in data:
-        item.target_amount, error = _decimal(data["target_amount"], "target_amount")
-        if error:
-            return _response(errors=error, status=422)
+    try:
+        values = goal_values(request.get_json(silent=True), existing=item)
+    except ValueError as error:
+        return _response(errors={"goal": str(error)}, status=422)
+    for key, value in values.items():
+        setattr(item, key, value)
     db.session.commit()
     return _response(_goal_data(item))
 
@@ -277,80 +221,129 @@ def goal_contribution(item_id):
     goal = Goal.query.filter_by(id=item_id, user_id=request.current_user.id).first()
     if goal is None:
         return _response(errors={"resource": "Goal not found."}, status=404)
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    if error:
-        return _response(errors=error, status=422)
-    contribution_date, error = _date(data.get("date"), "date")
-    if error:
-        return _response(errors=error, status=422)
-    item = GoalContribution(user_id=request.current_user.id, goal=goal, amount=amount, date=contribution_date, note=data.get("note"))
-    db.session.add(item)
-    db.session.commit()
-    return _response({"id": item.id, "goal_id": goal.id, "amount": str(amount)}, status=201)
+    try:
+        item = add_contribution(goal, request.get_json(silent=True))
+    except ValueError as error:
+        return _response(errors={"contribution": str(error)}, status=422)
+    return _response({
+        "id": item.id, "goal_id": goal.id, "amount": str(item.amount),
+        "transaction_id": item.transaction_id,
+    }, status=201)
 
 
 @api.get("/bills")
 def list_bills():
-    generate_due_transactions(request.current_user.id)
     return _response([_bill_data(item) for item in Bill.query.filter_by(user_id=request.current_user.id).order_by(Bill.due_date).all()])
 
 
 @api.post("/bills")
 def create_bill():
-    data = request.get_json(silent=True) or {}
-    amount, error = _decimal(data.get("amount"), "amount")
-    due_date, date_error = _date(data.get("due_date"), "due_date")
-    if error or date_error:
-        return _response(errors={**(error or {}), **(date_error or {})}, status=422)
-    required = {key: data.get(key) for key in ("name", "category", "account")}
-    if any(not value for value in required.values()):
-        return _response(errors={key: "Required." for key, value in required.items() if not value}, status=422)
-    item = Bill(user_id=request.current_user.id, amount=amount, due_date=due_date, name=data["name"], category=data["category"], account=data["account"], recurrence=data.get("recurrence", "monthly"))
-    db.session.add(item)
-    db.session.commit()
+    try:
+        item = save_bill(request.current_user.id, bill_values(request.get_json(silent=True)))
+    except ValueError as error:
+        return _response(errors={"bill": str(error)}, status=422)
     return _response(_bill_data(item), status=201)
 
 
-@api.route("/bills/<int:item_id>", methods=["PUT", "DELETE"])
+@api.route("/bills/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def bill_detail(item_id):
-    item = Bill.query.filter_by(id=item_id, user_id=request.current_user.id).first()
+    user_id = request.current_user.id
+    item = Bill.query.filter_by(id=item_id, user_id=user_id).first()
     if item is None:
         return _response(errors={"resource": "Bill not found."}, status=404)
+    if request.method == "GET":
+        return _response(_bill_data(item))
     if request.method == "DELETE":
         db.session.delete(item)
         db.session.commit()
         return _response({"deleted": True})
-    data = request.get_json(silent=True) or {}
-    for key in ("name", "recurrence", "category", "account", "paid"):
-        if key in data:
-            setattr(item, key, data[key])
-    if "amount" in data:
-        item.amount, error = _decimal(data["amount"], "amount")
-        if error:
-            return _response(errors=error, status=422)
-    if "due_date" in data:
-        item.due_date, error = _date(data["due_date"], "due_date")
-        if error:
-            return _response(errors=error, status=422)
-    db.session.commit()
+    data = request.get_json(silent=True)
+    try:
+        values = bill_values(data, existing=item)
+        if "paid" in data:
+            if not isinstance(data["paid"], bool):
+                raise ValueError("Choose paid or unpaid.")
+            if values:
+                raise ValueError("Update bill details and payment status in separate requests.")
+            occurrence = parse_date(data["occurrence_date"]) if "occurrence_date" in data else None
+            set_bill_paid(item, data["paid"], occurrence)
+        else:
+            save_bill(user_id, values, bill=item)
+    except ValueError as error:
+        return _response(errors={"bill": str(error)}, status=422)
+    return _response(_bill_data(item))
+
+
+@api.post("/bills/<int:item_id>/advance")
+def advance_paid_bill(item_id):
+    item = Bill.query.filter_by(id=item_id, user_id=request.current_user.id).first()
+    if item is None:
+        return _response(errors={"resource": "Bill not found."}, status=404)
+    data = request.get_json(silent=True)
+    try:
+        advance_bill(item, parse_date(data.get("due_date") if isinstance(data, dict) else None))
+    except (ValueError, OverflowError) as error:
+        return _response(errors={"bill": str(error)}, status=422)
     return _response(_bill_data(item))
 
 
 @api.get("/dashboard")
 def api_dashboard():
-    data = calculate_dashboard(request.current_user.id, currency=request.current_user.currency, period=request.args.get("period", "this_month"), start=parse_date(request.args.get("start")), end=parse_date(request.args.get("end")))
+    try:
+        start, end = custom_dates(request.args.get("start"), request.args.get("end"))
+    except ValueError as error:
+        return _response(errors={"dates": str(error)}, status=422)
+    user = request.current_user
+    data = calculate_dashboard(
+        user.id, currency=user.currency, period=request.args.get("period", "this_month"),
+        start=start, end=end, today=account_today(user.timezone),
+        show_budget_alerts=(user.preferences or {}).get("budget_alerts", True),
+    )
     data.pop("transactions", None)
+    # Preserve the JSON number types used by existing chart clients.
+    for row in data["monthly_data"]:
+        row["income"] = float(row["income"])
+        row["expenses"] = float(row["expenses"])
+    for row in data["category_data"]:
+        row["percent"] = float(row["percent"])
+        row["bar_percent"] = float(row["bar_percent"])
+    for row in data["budget_warnings"]:
+        row["remaining"] = float(row["remaining"])
+    data["chart_max"] = float(data["chart_max"])
     return _response(data)
 
 
 @api.get("/reports")
 def api_reports():
-    report = build_report(request.current_user.id, request.args.get("filter", "current_month"), parse_report_date(request.args.get("start")), parse_report_date(request.args.get("end")))
+    filter_name = request.args.get("filter", "current_month")
+    try:
+        start, end = custom_dates(request.args.get("start"), request.args.get("end"))
+        if filter_name == "custom" and start is None:
+            raise ValueError("Enter both dates for a custom report.")
+    except ValueError as error:
+        return _response(errors={"dates": str(error)}, status=422)
+    user = request.current_user
+    report = build_report(
+        user.id, filter_name, start, end,
+        today=account_today(user.timezone), currency=user.currency,
+    )
     return _response({
         "filter": report["filter_label"],
+        "currency": report["currency"],
         "start": report["start_value"],
         "end": report["end_value"],
+        "income": str(report["income"]),
+        "expenses": str(report["expenses"]),
+        "savings": str(report["savings"]),
+        "transaction_count": len(report["transactions"]),
+        "budget_performance": [
+            {
+                "name": row["name"], "category": row["category"],
+                "spent": str(row["spent"]), "limit": str(row["limit"]),
+                "percent": row["percent"], "status": row["status"],
+            }
+            for row in report["budget_performance"]
+        ],
         "category": [{"name": name, "amount": str(amount)} for name, amount in report["category"]],
         "account": [{"name": name, "amount": str(amount)} for name, amount in report["account"]],
         "monthly": [{key: str(value) if isinstance(value, Decimal) else value for key, value in row.items()} for row in report["monthly"]],
@@ -359,19 +352,18 @@ def api_reports():
 
 @api.get("/settings")
 def api_settings():
-    user = request.current_user
-    return _response({"name": user.name, "email": user.email, "currency": user.currency, "timezone": user.timezone, "preferences": user.preferences or {}})
+    return _response(profile_data(request.current_user))
 
 
 @api.patch("/settings")
 def update_settings():
-    data = request.get_json(silent=True) or {}
     user = request.current_user
-    for key in ("name", "email", "currency", "timezone", "avatar_url", "preferences"):
-        if key in data:
-            setattr(user, key, data[key])
-    db.session.commit()
-    return _response({"name": user.name, "email": user.email, "currency": user.currency, "timezone": user.timezone, "preferences": user.preferences or {}})
+    try:
+        update_profile(user, request.get_json(silent=True))
+    except ValueError as error:
+        return _response(errors={"profile": str(error)}, status=422)
+    refresh_login(user)
+    return _response(profile_data(user))
 
 
 def register(app):
@@ -380,3 +372,7 @@ def register(app):
     @app.get("/api/docs")
     def api_docs():
         return render_template("api_docs.html")
+
+    @app.get("/api/openapi.yaml")
+    def api_spec():
+        return send_from_directory(Path(app.root_path).parent, "openapi.yaml", mimetype="application/yaml")
