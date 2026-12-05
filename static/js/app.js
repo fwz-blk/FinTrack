@@ -119,6 +119,20 @@
     }
   });
 
+  document.querySelectorAll("[data-goal-transaction]").forEach((select) => {
+    select.addEventListener("change", () => {
+      const { date, amount } = select.selectedOptions[0].dataset;
+      const fields = select.form.elements;
+      if (!date) {
+        fields.amount.removeAttribute("max");
+        return;
+      }
+      fields.date.value = date;
+      fields.amount.max = amount;
+      if (!fields.amount.value) fields.amount.value = amount;
+    });
+  });
+
   document.querySelectorAll("form").forEach((form) => {
     if (form === transactionForm) return;
     form.addEventListener("submit", (event) => {

@@ -51,14 +51,14 @@ a { color: inherit; text-decoration: none; }
 .transactions { width: 100%; border-collapse: collapse; font-size: 11px; }.transactions th { text-align: left; background: var(--surface); color: var(--muted); font-size: 9px; padding: 14px 9px; }.transactions td { border-bottom: 1px solid var(--line); padding: 13px 9px; }.amount.income { color: var(--green); font-weight: bold; }.amount.expense { color: var(--red); font-weight: bold; }.pill { background: var(--surface); border-radius: 20px; padding: 5px 15px; }.filters { display: flex; gap: 12px; margin-bottom: 14px; }.filters > * { flex: 1; }.field, .filters input, .filters select { width: 100%; height: 36px; border: 1px solid var(--line); border-radius: 7px; background: white; padding: 0 12px; color: var(--ink); }.field-wrap { margin: 15px 0; }.field-wrap label { display: block; color: var(--muted); font-size: 10px; font-weight: bold; margin-bottom: 6px; }.field-wrap input, .field-wrap select { height: 36px; width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 0 12px; }
 .bars { height: 180px; display: flex; gap: 20px; align-items: end; padding: 10px 16px; border-bottom: 1px solid var(--line); }.bar-group { flex: 1; display: flex; gap: 4px; align-items: end; justify-content: center; height: 100%; }.bar { width: 20px; border-radius: 4px 4px 0 0; background: var(--green); }.bar.red { background: var(--red); }
 .progress { height: 15px; background: #e3ebf0; border-radius: 15px; overflow: hidden; margin: 28px 0 18px; }.progress span { display: block; height: 100%; background: var(--green); border-radius: inherit; }.progress.orange span { background: var(--orange); }.progress.red span { background: var(--red); }
-.goal-card { text-align: center; min-height: 320px; }.goal-title { text-align: left; font-weight: bold; }.goal-ring {
+.goal-ring {
   --goal-ring-color: var(--teal);
   position: relative;
   width: 100px;
   height: 100px;
   display: grid;
   place-items: center;
-  margin: 38px auto 18px;
+  margin: 0;
   font-weight: bold;
   font-size: 14px;
 }
@@ -941,4 +941,90 @@ a:hover { color: var(--teal-dark); }
 
 .budget-edit .budget-form-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+}
+
+.goal-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 275px), 1fr));
+}
+
+.goal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.goal-title h3,
+.goal-title p,
+.goal-summary p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.goal-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.goal-summary .goal-ring {
+  width: 72px;
+  height: 72px;
+  flex: 0 0 72px;
+}
+
+.goal-complete {
+  color: var(--green);
+}
+
+.goal-contribution,
+.goal-contribution-pair {
+  display: grid;
+  gap: 8px;
+}
+
+.goal-contribution-pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+}
+
+.goal-contribution label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.goal-contribution .field {
+  min-width: 0;
+  font-weight: 400;
+}
+
+.goal-contribution .btn,
+.goal-actions .btn {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.goal-contribution .btn {
+  justify-self: start;
+}
+
+.goal-history p {
+  margin-top: 6px;
+}
+
+.goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.goal-form-footer {
+  justify-content: flex-end;
 }
