@@ -1,9 +1,14 @@
 (() => {
-  const modal = document.getElementById("modal");
+  const transactionDialog = document.getElementById("transaction-dialog");
+  const transactionForm = transactionDialog?.querySelector("form");
   const themeVersionKey = "fintrack-theme-version";
-  if (localStorage.getItem(themeVersionKey) !== "metallic-chic-v2") {
-    localStorage.setItem(themeVersionKey, "metallic-chic-v2");
-    document.documentElement.classList.remove("dark-mode");
+  try {
+    if (localStorage.getItem(themeVersionKey) !== "metallic-chic-v2") {
+      localStorage.setItem(themeVersionKey, "metallic-chic-v2");
+      document.documentElement.classList.remove("dark-mode");
+    }
+  } catch {
+    // The workspace must still work when browser storage is blocked.
   }
 
   ["budgets", "goals", "bills"].forEach((resource) => {
@@ -23,13 +28,43 @@
       .catch((error) => console.error(`${resource} API request failed`, error));
   });
 
-  function closeModal() {
-    if (modal) modal.classList.add("hidden");
-  }
-
-  function openModal() {
-    if (modal) modal.classList.remove("hidden");
-  }
+  transactionForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = transactionForm.querySelector("button[type='submit']");
+    if (submit.disabled) return;
+    const error = transactionForm.querySelector("[data-transaction-error]");
+    const originalLabel = submit.textContent;
+    const body = new FormData(transactionForm);
+    submit.disabled = true;
+    submit.textContent = "Saving…";
+    error.classList.add("hidden");
+    try {
+      const response = await fetch(transactionForm.action, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body,
+      });
+      if (response.status === 201) {
+        window.location.reload();
+        return;
+      }
+      if (response.redirected) {
+        error.textContent = "Your session expired. Sign in again before saving.";
+      } else if (response.status === 413) {
+        error.textContent = "The receipt is too large. Choose a smaller file.";
+      } else if (response.headers.get("Content-Type")?.includes("application/json")) {
+        const payload = await response.json();
+        error.textContent = payload.error || "Could not save the transaction.";
+      } else {
+        error.textContent = "Could not save the transaction. Refresh the page if your session expired.";
+      }
+    } catch {
+      error.textContent = "Could not reach FinTrack. Check your connection and try again.";
+    }
+    error.classList.remove("hidden");
+    submit.disabled = false;
+    submit.textContent = originalLabel;
+  });
 
   document.addEventListener("click", (event) => {
     const menuToggle = event.target.closest("[data-menu-toggle]");
@@ -47,9 +82,17 @@
     if (!event.target.closest(".menu-wrap")) {
       document.querySelectorAll(".popover").forEach((item) => item.classList.add("hidden"));
     }
-    if (event.target.closest("[data-open-modal]")) openModal();
-    if (event.target.closest("[data-close-modal]")) closeModal();
-    if (event.target.matches("[data-modal-backdrop]")) closeModal();
+    if (event.target.closest("[data-open-modal]") && transactionDialog && !transactionDialog.open) {
+      transactionDialog.showModal();
+    }
+    if (event.target.closest("[data-close-modal]")) transactionDialog?.close();
+    if (transactionDialog && event.target === transactionDialog) {
+      const bounds = transactionDialog.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right ||
+          event.clientY < bounds.top || event.clientY > bounds.bottom) {
+        transactionDialog.close();
+      }
+    }
     const toggle = event.target.closest("[data-toggle]");
     if (toggle) toggle.classList.toggle("on");
     const settingsTab = event.target.closest("[data-settings-tab]");
@@ -69,17 +112,15 @@
       form.querySelectorAll("[data-transaction-type]").forEach((button) => {
         const isSelected = button.dataset.transactionType === selectedType;
         button.classList.toggle("selected", isSelected);
+        button.setAttribute("aria-pressed", String(isSelected));
         button.classList.toggle("income", isSelected && selectedType === "income");
         button.classList.toggle("expense", isSelected && selectedType === "expense");
       });
     }
   });
 
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeModal();
-  });
-
   document.querySelectorAll("form").forEach((form) => {
+    if (form === transactionForm) return;
     form.addEventListener("submit", (event) => {
       let valid = true;
       form.querySelectorAll("[required]").forEach((field) => {

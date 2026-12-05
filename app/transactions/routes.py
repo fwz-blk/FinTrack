@@ -6,6 +6,7 @@ from flask import (
     current_app,
     flash,
     g,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -44,19 +45,27 @@ def register(app):
     @login_required
     def transactions():
         if request.method == "POST":
+            wants_json = request.accept_mimetypes.best_match(["text/html", "application/json"]) == "application/json"
             try:
                 save_transaction(
                     session["user_id"], _form_values(request.form),
                     upload=request.files.get("attachment"),
                 )
             except TransactionError as error:
+                if wants_json:
+                    return jsonify(error=str(error)), 422
                 flash(str(error))
                 return redirect(url_for("transactions"))
             except OSError:
                 current_app.logger.exception("Could not save transaction receipt")
-                flash("Could not save the receipt. Your transaction was not added.")
+                message = "Could not save the receipt. Your transaction was not added."
+                if wants_json:
+                    return jsonify(error=message), 500
+                flash(message)
                 return redirect(url_for("transactions"))
             flash("Transaction added.")
+            if wants_json:
+                return jsonify(saved=True), 201
             return redirect(url_for("transactions"))
 
         try:

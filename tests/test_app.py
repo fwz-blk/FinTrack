@@ -729,3 +729,27 @@ def test_demo_seeds_work_on_empty_database_and_can_be_rerun(app):
         assert User.query.count() == 2
         assert Transaction.query.count() == 20
         assert GoalContribution.query.count() == 3
+
+
+def test_workspace_transaction_dialog_uses_shared_multipart_creation(client):
+    import re
+
+    register_user(client)
+    for page in ("/dashboard", "/transactions", "/budgets", "/goals", "/bills", "/reports", "/settings"):
+        html = client.get(page).get_data(as_text=True)
+        assert html.count('<dialog id="transaction-dialog"') == 1
+        assert 'enctype="multipart/form-data" action="/transactions"' in html
+
+    csrf_token = re.search(r'name="csrf_token" value="([^"]+)"', html)[1]
+    headers = {"Accept": "application/json"}
+    fields = {
+        "csrf_token": csrf_token, "transaction_type": "income", "amount": "12.00",
+        "category": "Salary", "account": "Bank", "date": date.today().isoformat(),
+    }
+    rejected = client.post("/transactions", headers=headers, data={**fields, "category": " "})
+    assert rejected.status_code == 422 and rejected.json["error"]
+    assert client.get("/api/v1/transactions").json["data"] == []
+    accepted = client.post("/transactions", headers=headers, data=fields)
+    assert accepted.status_code == 201
+    assert client.get("/api/v1/transactions").json["data"][0]["type"] == "income"
+    assert b"Transaction added." in client.get("/settings").data
