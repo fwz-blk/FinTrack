@@ -1,6 +1,8 @@
 <header class="toolbar">
   <button class="menu-btn" type="button" data-menu-toggle aria-controls="app-sidebar" aria-expanded="false" aria-label="Toggle navigation">≡</button>
-  <input class="search" type="search" placeholder="⌕   Search transactions..." aria-label="Search transactions">
+  <form method="get" action="{{ url_for('transactions') }}" role="search">
+    <input class="search" name="search" type="search" value="{{ request.args.get('search', '') }}" placeholder="⌕   Search transactions..." aria-label="Search transactions">
+  </form>
   <button class="btn" type="button" data-open-modal>＋ &nbsp; Add New</button>
   <span class="spacer"></span>
   <div class="menu-wrap"><button class="avatar" type="button" data-profile-toggle aria-expanded="false" aria-controls="profile-menu" aria-label="Open profile menu">{{ (session.get("user_name") or "U")[0]|upper }}</button><div id="profile-menu" class="popover hidden"><b>{{ session.get("user_name") or "Profile" }}</b><a href="{{ url_for('settings') }}">Settings</a><a href="{{ url_for('logout') }}">Log out</a></div></div>

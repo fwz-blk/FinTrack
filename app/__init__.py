@@ -3,8 +3,9 @@ from pathlib import Path
 
 from datetime import timedelta
 
-from flask import Flask, g, jsonify, render_template
+from flask import Flask, g, jsonify, render_template, request
 from sqlalchemy import text
+from werkzeug.exceptions import HTTPException
 from .extensions import csrf, db, limiter, migrate
 from .services.finance import account_today, money
 from .services.transactions import transaction_choices
@@ -68,17 +69,40 @@ def create_app(test_config=None):
     register_reports(app)
     register_settings(app)
 
+    def api_error(error):
+        return jsonify({
+            "data": None,
+            "errors": {"request": error.description},
+            "meta": {},
+        }), error.code
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        if request.path.startswith("/api/v1/"):
+            response, status = api_error(error)
+            for name, value in error.get_headers():
+                if name.lower() not in {"content-type", "content-length"}:
+                    response.headers.add(name, value)
+            return response, status
+        return error
+
     @app.errorhandler(404)
     def not_found(error):
+        if request.path.startswith("/api/v1/"):
+            return api_error(error)
         return render_template("errors/404.html"), 404
 
     @app.errorhandler(403)
     def forbidden(error):
+        if request.path.startswith("/api/v1/"):
+            return api_error(error)
         return render_template("errors/403.html"), 403
 
     @app.errorhandler(500)
     def server_error(error):
         db.session.rollback()
+        if request.path.startswith("/api/v1/"):
+            return api_error(error)
         return render_template("errors/500.html"), 500
 
     @app.get("/health")

@@ -75,6 +75,10 @@
     }
   });
 
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeModal();
+  });
+
   document.querySelectorAll("form").forEach((form) => {
     form.addEventListener("submit", (event) => {
       let valid = true;

@@ -128,7 +128,7 @@ Bills support:
 - Mark paid/unpaid
 - Delete
 
-Due recurring bills can generate linked expense transactions. Duplicate generation is prevented using the bill relationship and due-date checks. The generated occurrence advances the bill's due date and is marked paid for that occurrence.
+Mark paid records one linked expense for the displayed occurrence. Mark unpaid reverses the current occurrence. Next occurrence preserves that payment and advances the due date using the original recurrence day. Browsing Dashboard, Bills, or Reports does not record a payment. Deleting a bill retains its historical ledger transactions.
 
 ### 3.6 Dashboard
 
@@ -289,13 +289,11 @@ The custom FinTrack CSS controls the palette, cards, buttons, sidebar, typograph
 
 The application deliberately keeps server-rendered fallbacks. Some pages request fresh JSON after initial rendering:
 
-- Dashboard metric refresh
-- Transaction row refresh
 - Budget resource refresh
 - Goal resource refresh
 - Bill resource refresh
 
-This approach avoids a risky frontend rewrite while creating a path toward more dynamic interactions.
+Dashboard charts and transaction rows render with the same ledger data as Reports. The JSON endpoints expose the underlying totals and resource data for API clients.
 
 ---
 
@@ -443,6 +441,7 @@ Supported list filters include type, category, account, search, date range, and 
 ```text
 GET    /api/v1/budgets
 POST   /api/v1/budgets
+GET    /api/v1/budgets/<id>
 PUT    /api/v1/budgets/<id>
 DELETE /api/v1/budgets/<id>
 ```
@@ -452,6 +451,7 @@ DELETE /api/v1/budgets/<id>
 ```text
 GET    /api/v1/goals
 POST   /api/v1/goals
+GET    /api/v1/goals/<id>
 PUT    /api/v1/goals/<id>
 DELETE /api/v1/goals/<id>
 POST   /api/v1/goals/<id>/contributions
@@ -462,8 +462,10 @@ POST   /api/v1/goals/<id>/contributions
 ```text
 GET    /api/v1/bills
 POST   /api/v1/bills
+GET    /api/v1/bills/<id>
 PUT    /api/v1/bills/<id>
 DELETE /api/v1/bills/<id>
+POST   /api/v1/bills/<id>/advance
 ```
 
 #### Dashboard, reports, and settings
@@ -551,6 +553,8 @@ The migration chain includes:
 5. Goal contributions and archiving
 6. Bills and bill-linked transactions
 7. Audit logs and indexes
+8. Recurrence anchors and unique bill payment occurrences
+9. Unique goal contribution links to transactions
 
 Relevant migration files are located in:
 
@@ -897,7 +901,7 @@ This history makes it possible to review how the project evolved and why the cur
 5. Add browser automation tests for critical responsive flows.
 6. Add stronger chart visualizations using real accessible chart components.
 7. Complete API-driven interactions for reports and settings.
-8. Add background scheduling for recurring bill generation.
+8. Add scheduled bill reminders if needed.
 9. Add structured production logging and monitoring.
 10. Add automated backup and restore procedures for production data.
 

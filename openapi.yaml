@@ -2,27 +2,293 @@ openapi: 3.0.3
 info:
   title: FinTrack API
   version: 1.0.0
-  description: Session-authenticated API for the FinTrack application.
+  description: |
+    Sign in through /login and retain the Flask session cookie.
+    Send the csrf_token from an authenticated form as X-CSRFToken on writes.
+    Successful and failed responses use the same data, errors, and meta envelope.
 servers:
-  - url: /
+  - url: /api/v1
+security:
+  - session: []
 paths:
-  /api/v1/transactions:
+  /transactions:
     get:
-      summary: List the logged-in user's transactions
-      responses:
-        "200": {description: Transaction list}
+      summary: List filtered transactions
+      parameters:
+        - {name: search, in: query, schema: {type: string}}
+        - {name: category, in: query, schema: {type: string}}
+        - {name: account, in: query, schema: {type: string}}
+        - {name: type, in: query, schema: {type: string, enum: [income, expense]}}
+        - {name: date_from, in: query, schema: {type: string, format: date}}
+        - {name: date_to, in: query, schema: {type: string, format: date}}
+        - {name: min_amount, in: query, schema: {type: string}}
+        - {name: max_amount, in: query, schema: {type: string}}
+      responses: &read
+        '200': {$ref: '#/components/responses/Result'}
+        '401': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
     post:
       summary: Create a transaction
-      responses:
-        "201": {description: Created}
-        "422": {description: Validation error}
-  /api/v1/dashboard:
+      security: &write_security [{session: [], csrf: []}]
+      requestBody:
+        $ref: '#/components/requestBodies/Transaction'
+      responses: &create
+        '201': {$ref: '#/components/responses/Result'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /transactions/{id}:
+    parameters: &id
+      - {$ref: '#/components/parameters/Id'}
     get:
-      summary: Get dashboard aggregates for the logged-in user
-      responses:
-        "200": {description: Dashboard data}
-  /api/v1/reports:
+      summary: Get a transaction
+      responses: &detail
+        '200': {$ref: '#/components/responses/Result'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    put:
+      summary: Update supplied transaction fields
+      security: *write_security
+      requestBody:
+        $ref: '#/components/requestBodies/Transaction'
+      responses: &update
+        '200': {$ref: '#/components/responses/Result'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    delete:
+      summary: Delete a transaction
+      security: *write_security
+      responses: *update
+  /budgets:
     get:
-      summary: Get filtered report data
-      responses:
-        "200": {description: Report data}
+      summary: List budgets including current spending and effective limits
+      responses: *read
+    post:
+      summary: Create a budget
+      security: *write_security
+      requestBody: {$ref: '#/components/requestBodies/Budget'}
+      responses: *create
+  /budgets/{id}:
+    parameters: *id
+    get:
+      summary: Get a budget
+      responses: *detail
+    put:
+      summary: Update supplied budget fields
+      security: *write_security
+      requestBody: {$ref: '#/components/requestBodies/Budget'}
+      responses: *update
+    delete:
+      summary: Delete a budget
+      security: *write_security
+      responses: *update
+  /goals:
+    get:
+      summary: List goals and their contribution history
+      responses: *read
+    post:
+      summary: Create a goal
+      security: *write_security
+      requestBody: {$ref: '#/components/requestBodies/Goal'}
+      responses: *create
+  /goals/{id}:
+    parameters: *id
+    get:
+      summary: Get a goal and its contribution history
+      responses: *detail
+    put:
+      summary: Update supplied goal fields or archive a goal
+      security: *write_security
+      requestBody: {$ref: '#/components/requestBodies/Goal'}
+      responses: *update
+    delete:
+      summary: Delete a goal and its contributions
+      security: *write_security
+      responses: *update
+  /goals/{id}/contributions:
+    parameters: *id
+    post:
+      summary: Record a contribution with an optional transaction link
+      security: *write_security
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, date]
+              properties:
+                amount: {type: string}
+                date: {type: string, format: date}
+                note: {type: string, nullable: true}
+                transaction_id: {type: integer, nullable: true}
+      responses: *create
+  /bills:
+    get:
+      summary: List bills by due date
+      responses: *read
+    post:
+      summary: Create a recurring bill
+      security: *write_security
+      requestBody: {$ref: '#/components/requestBodies/Bill'}
+      responses: *create
+  /bills/{id}:
+    parameters: *id
+    get:
+      summary: Get a recurring bill
+      responses: *detail
+    put:
+      summary: Update bill details or record or undo payment for the current occurrence
+      description: Send paid and optional occurrence_date separately from bill detail edits.
+      security: *write_security
+      requestBody: {$ref: '#/components/requestBodies/Bill'}
+      responses: *update
+    delete:
+      summary: Delete a bill and retain historical payments as ledger transactions
+      security: *write_security
+      responses: *update
+  /bills/{id}/advance:
+    parameters: *id
+    post:
+      summary: Advance the verified paid occurrence to the next due date
+      security: *write_security
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [due_date]
+              properties:
+                due_date: {type: string, format: date}
+      responses: *update
+  /dashboard:
+    get:
+      summary: Get dashboard totals, charts, budget alerts and goal progress
+      parameters:
+        - {name: period, in: query, schema: {type: string, enum: [this_week, this_month, this_year, all_time], default: this_month}}
+        - {$ref: '#/components/parameters/Start'}
+        - {$ref: '#/components/parameters/End'}
+      responses: *read
+  /reports:
+    get:
+      summary: Get ledger totals, trends, category and account breakdowns, and budget performance
+      parameters:
+        - {name: filter, in: query, schema: {type: string, enum: [current_month, previous_month, current_year, custom], default: current_month}}
+        - {$ref: '#/components/parameters/Start'}
+        - {$ref: '#/components/parameters/End'}
+      responses: *read
+  /settings:
+    get:
+      summary: Get profile and preferences
+      responses: *read
+    patch:
+      summary: Update profile and preference fields
+      security: *write_security
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                email: {type: string, format: email}
+                avatar_url: {type: string, format: uri, nullable: true}
+                currency: {type: string, enum: [USD, EUR, GBP, INR]}
+                timezone: {type: string, example: Asia/Kolkata}
+                preferences:
+                  type: object
+                  properties:
+                    notifications: {type: boolean}
+                    budget_alerts: {type: boolean}
+      responses: *update
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: session}
+    csrf: {type: apiKey, in: header, name: X-CSRFToken}
+  parameters:
+    Id: {name: id, in: path, required: true, schema: {type: integer}}
+    Start: {name: start, in: query, description: Custom start date. Supply both dates., schema: {type: string, format: date}}
+    End: {name: end, in: query, description: Custom end date. Supply both dates., schema: {type: string, format: date}}
+  responses:
+    Result:
+      description: Successful response
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Envelope'}
+    Error:
+      description: Request failed
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Envelope'}
+  schemas:
+    Envelope:
+      type: object
+      required: [data, errors, meta]
+      properties:
+        data: {description: Resource payload or null on failure}
+        errors: {type: object, additionalProperties: {type: string}}
+        meta: {type: object}
+  requestBodies:
+    Transaction:
+      description: Creation requires type, date, amount, category and account. Updates may supply a subset.
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              type: {type: string, enum: [income, expense]}
+              date: {type: string, format: date}
+              amount: {type: string, example: '20.00'}
+              category: {type: string}
+              account: {type: string}
+              note: {type: string, nullable: true}
+              recurring: {type: boolean, description: A label only. Bill schedules are managed under Bills.}
+    Budget:
+      description: Creation requires name and amount. Updates may supply a subset.
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              name: {type: string}
+              amount: {type: string}
+              category: {type: string, default: All}
+              period: {type: string, enum: [weekly, monthly, yearly], default: monthly}
+              warning_threshold: {type: integer, minimum: 1, maximum: 100}
+              rollover: {type: boolean}
+    Goal:
+      description: Creation requires name and target_amount. Updates may supply a subset.
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              name: {type: string}
+              target_amount: {type: string}
+              saved_amount: {type: string, description: Starting amount before contributions}
+              deadline: {type: string, format: date, nullable: true}
+              archived: {type: boolean}
+    Bill:
+      description: Creation requires name, amount, due_date, category and account.
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              name: {type: string}
+              amount: {type: string}
+              due_date: {type: string, format: date}
+              category: {type: string}
+              account: {type: string}
+              recurrence: {type: string, enum: [weekly, monthly, yearly]}
+              paid: {type: boolean, description: Update only}
+              occurrence_date: {type: string, format: date, description: Expected due date for a payment update}

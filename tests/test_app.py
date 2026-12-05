@@ -691,3 +691,39 @@ def test_local_password_reset_link_is_single_use_and_revokes_sessions(client, ap
     }).location == "/login"
     assert recovery.get(link).location == "/forgot-password"
     assert client.get("/api/v1/settings").status_code == 401
+
+
+def test_api_contract_and_csrf_errors_use_json(client, app):
+    import re
+
+    register_user(client)
+    app.config["WTF_CSRF_ENABLED"] = True
+    assert client.get("/api/docs").status_code == 200
+    spec = client.get("/api/openapi.yaml")
+    assert spec.status_code == 200
+    assert b"/bills/{id}/advance:" in spec.data
+    assert client.get("/api/v1/not-a-route").json["errors"]
+    wrong_method = client.get("/api/v1/bills/1/advance")
+    assert wrong_method.status_code == 405
+    assert "POST" in wrong_method.headers["Allow"]
+    assert wrong_method.json["errors"]
+    payload = {"name": "Groceries", "amount": "150"}
+    missing = client.post("/api/v1/budgets", json=payload)
+    assert missing.status_code == 400 and missing.json["errors"]
+    dashboard = client.get("/dashboard").get_data(as_text=True)
+    csrf_token = re.search(r'name="csrf_token" value="([^"]+)"', dashboard)[1]
+    response = client.post("/api/v1/budgets", json=payload, headers={"X-CSRFToken": csrf_token})
+    assert response.status_code == 201
+    assert client.get(f"/api/v1/budgets/{response.json['data']['id']}").json == response.json
+
+
+def test_demo_seeds_work_on_empty_database_and_can_be_rerun(app):
+    runner = app.test_cli_runner()
+    for command in ("seed-demo", "seed-demo-secondary"):
+        for _ in range(2):
+            result = runner.invoke(args=[command])
+            assert result.exit_code == 0, result.exception
+    with app.app_context():
+        assert User.query.count() == 2
+        assert Transaction.query.count() == 20
+        assert GoalContribution.query.count() == 3

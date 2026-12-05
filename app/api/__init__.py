@@ -1,6 +1,7 @@
 from decimal import Decimal
+from pathlib import Path
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request, send_from_directory
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth.decorators import load_current_user
@@ -70,6 +71,13 @@ def _goal_data(item):
         "saved_amount": str(saved),
         "deadline": item.deadline.isoformat() if item.deadline else None,
         "archived": item.archived,
+        "contributions": [
+            {
+                "id": entry.id, "amount": str(entry.amount), "date": entry.date.isoformat(),
+                "note": entry.note, "transaction_id": entry.transaction_id,
+            }
+            for entry in sorted(item.contributions, key=lambda entry: (entry.date, entry.id), reverse=True)
+        ],
     }
 
 
@@ -149,11 +157,13 @@ def create_budget():
     return _response(_budget_data(item), status=201)
 
 
-@api.route("/budgets/<int:item_id>", methods=["PUT", "DELETE"])
+@api.route("/budgets/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def budget_detail(item_id):
     item = Budget.query.filter_by(id=item_id, user_id=request.current_user.id).first()
     if item is None:
         return _response(errors={"resource": "Budget not found."}, status=404)
+    if request.method == "GET":
+        return _response(_budget_data(item))
     if request.method == "DELETE":
         db.session.delete(item)
         db.session.commit()
@@ -185,11 +195,13 @@ def create_goal():
     return _response(_goal_data(item), status=201)
 
 
-@api.route("/goals/<int:item_id>", methods=["PUT", "DELETE"])
+@api.route("/goals/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def goal_detail(item_id):
     item = Goal.query.filter_by(id=item_id, user_id=request.current_user.id).first()
     if item is None:
         return _response(errors={"resource": "Goal not found."}, status=404)
+    if request.method == "GET":
+        return _response(_goal_data(item))
     if request.method == "DELETE":
         db.session.delete(item)
         db.session.commit()
@@ -233,12 +245,14 @@ def create_bill():
     return _response(_bill_data(item), status=201)
 
 
-@api.route("/bills/<int:item_id>", methods=["PUT", "DELETE"])
+@api.route("/bills/<int:item_id>", methods=["GET", "PUT", "DELETE"])
 def bill_detail(item_id):
     user_id = request.current_user.id
     item = Bill.query.filter_by(id=item_id, user_id=user_id).first()
     if item is None:
         return _response(errors={"resource": "Bill not found."}, status=404)
+    if request.method == "GET":
+        return _response(_bill_data(item))
     if request.method == "DELETE":
         db.session.delete(item)
         db.session.commit()
@@ -251,7 +265,8 @@ def bill_detail(item_id):
                 raise ValueError("Choose paid or unpaid.")
             if values:
                 raise ValueError("Update bill details and payment status in separate requests.")
-            set_bill_paid(item, data["paid"])
+            occurrence = parse_date(data["occurrence_date"]) if "occurrence_date" in data else None
+            set_bill_paid(item, data["paid"], occurrence)
         else:
             save_bill(user_id, values, bill=item)
     except ValueError as error:
@@ -357,3 +372,7 @@ def register(app):
     @app.get("/api/docs")
     def api_docs():
         return render_template("api_docs.html")
+
+    @app.get("/api/openapi.yaml")
+    def api_spec():
+        return send_from_directory(Path(app.root_path).parent, "openapi.yaml", mimetype="application/yaml")

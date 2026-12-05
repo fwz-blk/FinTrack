@@ -8,8 +8,8 @@ def budget_row(budget, spent=None, limit=None, currency="USD"):
     spent = budget.spent if spent is None else spent
     raw_percent = 0 if total <= 0 else int((spent / total) * 100)
     percent = max(0, raw_percent)
-    if percent >= 100:
-        tone = "red" if spent > total else "green"
+    if spent > total:
+        tone = "red"
     elif percent >= budget.warning_threshold:
         tone = "orange"
     else:
