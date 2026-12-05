@@ -3,20 +3,30 @@
 {% block title %}Reports & Analytics — FinTrack{% endblock %}
 {% block page_title %}Reports & Analytics{% endblock %}
 {% block content %}
-<section class="content">
+<section class="content reports-content">
   <div class="page-head">
     <div><h2>Reports & Analytics</h2><p>{{ filter_label }}: {{ start_value }} to {{ end_value }}</p></div>
-    <div class="d-flex flex-wrap gap-2">
-      <a class="btn outline" href="{{ url_for('reports_print', filter=filter_name, start=start_value if filter_name == 'custom' else none, end=end_value if filter_name == 'custom' else none) }}" target="_blank">Print</a>
+    <div class="report-exports" role="group" aria-label="Export report">
+      <a class="btn outline" href="{{ url_for('reports_print', filter=filter_name, start=start_value if filter_name == 'custom' else none, end=end_value if filter_name == 'custom' else none) }}" target="_blank" rel="noopener">Print</a>
       <a class="btn outline" href="{{ url_for('reports_pdf', filter=filter_name, start=start_value if filter_name == 'custom' else none, end=end_value if filter_name == 'custom' else none) }}">PDF</a>
       <a class="btn outline" href="{{ url_for('reports_csv', filter=filter_name, start=start_value if filter_name == 'custom' else none, end=end_value if filter_name == 'custom' else none) }}">CSV</a>
     </div>
   </div>
   <form class="card report-filters" method="get" action="{{ url_for('reports') }}">
-    <label>Period<select class="field" name="filter" onchange="if (this.value !== 'custom') this.form.elements.start.value = this.form.elements.end.value = ''" ><option value="current_month" {% if filter_name == "current_month" %}selected{% endif %}>Current month</option><option value="previous_month" {% if filter_name == "previous_month" %}selected{% endif %}>Previous month</option><option value="current_year" {% if filter_name == "current_year" %}selected{% endif %}>Current year</option><option value="custom" {% if filter_name == "custom" %}selected{% endif %}>Custom dates</option></label>
-    <label>From<input class="field" type="date" name="start" value="{{ start_value if filter_name == 'custom' else '' }}"></label>
-    <label>To<input class="field" type="date" name="end" value="{{ end_value if filter_name == 'custom' else '' }}"></label>
-    <div><button class="btn" type="submit">Apply filters</button></div>
+    <label>Period
+      <select class="field" name="filter" onchange="if (this.value !== 'custom') this.form.elements.start.value = this.form.elements.end.value = ''">
+        {% for value, label in [("current_month", "Current month"), ("previous_month", "Previous month"), ("current_year", "Current year"), ("custom", "Custom dates")] %}
+        <option value="{{ value }}" {% if filter_name == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>From date
+      <input class="field" type="date" name="start" value="{{ start_value if filter_name == 'custom' else '' }}">
+    </label>
+    <label>To date
+      <input class="field" type="date" name="end" value="{{ end_value if filter_name == 'custom' else '' }}">
+    </label>
+    <button class="btn" type="submit">Apply filters</button>
   </form>
   <div class="cards four">
     <article class="card metric"><span class="label">Income</span><strong>{{ money(income) }}</strong></article>
@@ -24,11 +34,42 @@
     <article class="card metric"><span class="label">Savings</span><strong>{{ money(savings) }}</strong></article>
     <article class="card metric"><span class="label">Transactions</span><strong>{{ transactions|length }}</strong></article>
   </div>
-  <div class="grid-2">
-    <article class="card"><h3>Category breakdown</h3>{% for name, amount in category %}<p><b>{{ name }}</b><span style="float:right">{{ money(amount) }}</span></p>{% else %}<p class="muted">No expense data in this period.</p>{% endfor %}</article>
-    <article class="card"><h3>Account breakdown</h3>{% for name, amount in account %}<p><b>{{ name }}</b><span style="float:right">{{ money(amount) }}</span></p>{% else %}<p class="muted">No account spending in this period.</p>{% endfor %}</article>
+  <div class="grid-2 report-breakdowns">
+    {% for title, breakdown, empty in [
+      ("Category breakdown", category, "No expense data in this period."),
+      ("Account breakdown", account, "No account spending in this period.")
+    ] %}
+    <article class="card">
+      <h3>{{ title }}</h3>
+      {% for name, amount in breakdown %}
+      <p class="report-breakdown-row"><b>{{ name }}</b><span>{{ money(amount) }}</span></p>
+      {% else %}<p class="muted">{{ empty }}</p>{% endfor %}
+    </article>
+    {% endfor %}
   </div>
-  <article class="card section"><h3>Monthly income, expenses and savings trend</h3>{% for row in monthly %}<p><b style="display:inline-block;width:90px">{{ row.month }}</b> Income {{ money(row.income) }} · Expenses {{ money(row.expenses) }} · Savings {{ money(row.savings) }}</p>{% else %}<p class="muted">No monthly data.</p>{% endfor %}</article>
-  <article class="card section"><h3>Budget performance</h3>{% for row in budget_performance %}<p><b>{{ row.name }}</b> ({{ row.category }}) — {{ money(row.spent) }} / {{ money(row.limit) }} <span style="float:right">{{ row.percent }}% · {{ row.status }}</span></p><div class="progress {{ row.tone }}"><span style="width:{{ [row.percent, 100]|min }}%"></span></div>{% else %}<p class="muted">Create a budget to see performance.</p>{% endfor %}</article>
+  <article class="card report-section">
+    <h3>Monthly income, expenses and savings</h3>
+    {% for row in monthly %}
+    <div class="report-month">
+      <strong>{{ row.month }}</strong>
+      <span>Income {{ money(row.income) }}</span>
+      <span>Expenses {{ money(row.expenses) }}</span>
+      <span>Savings {{ money(row.savings) }}</span>
+    </div>
+    {% else %}<p class="muted">No monthly data.</p>{% endfor %}
+  </article>
+  <article class="card report-section">
+    <h3>Budget performance</h3>
+    {% for row in budget_performance %}
+    <div class="report-budget-row" style="--report-budget-tone: var(--{{ row.tone }})">
+      <div class="report-budget-heading">
+        <b>{{ row.name }}</b>
+        <span>{{ row.percent }}% · {{ row.status }}</span>
+      </div>
+      <p class="muted">{% if row.category|lower != row.name|lower %}{{ 'All categories' if row.category == 'All' else row.category }} · {% endif %}{{ money(row.spent) }} / {{ money(row.limit) }}</p>
+      <div class="progress {{ row.tone }}" aria-hidden="true"><span style="width:{{ [row.percent, 100]|min }}%"></span></div>
+    </div>
+    {% else %}<p class="muted">Create a budget to see performance.</p>{% endfor %}
+  </article>
 </section>
 {% endblock %}
