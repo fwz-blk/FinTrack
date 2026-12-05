@@ -1028,3 +1028,57 @@ a:hover { color: var(--teal-dark); }
 .goal-form-footer {
   justify-content: flex-end;
 }
+
+.bill-form-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+
+.bill-form-footer {
+  justify-content: flex-end;
+}
+
+.bill-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr));
+}
+
+.bill-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+
+.bill-card-header,
+.bill-card-summary,
+.bill-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bill-card-header {
+  justify-content: space-between;
+}
+
+.bill-card h3,
+.bill-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bill-card-summary strong {
+  font-size: 16px;
+}
+
+.bill-card-actions {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.bill-card-actions .btn {
+  padding: 7px 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
