@@ -26,7 +26,7 @@ def dashboard_range(period, start=None, end=None, today=None):
     return start, end, PERIODS.get(period, PERIODS["this_month"])
 
 
-def calculate_dashboard(user_id, currency="USD", period="this_month", start=None, end=None, today=None):
+def calculate_dashboard(user_id, currency="USD", period="this_month", start=None, end=None, today=None, *, show_budget_alerts=True):
     today = today or account_today("UTC")
     if not (start and end) and period not in PERIODS:
         period = "this_month"
@@ -47,11 +47,12 @@ def calculate_dashboard(user_id, currency="USD", period="this_month", start=None
     ]
 
     budgets = []
-    for budget in Budget.query.filter_by(user_id=user_id).order_by(Budget.id.desc()).all():
-        spent, limit = spent_for_budget(budget, user_id, today)
-        row = budget_row(budget, spent, limit, currency)
-        if row["status"] != "On track":
-            budgets.append(row)
+    if show_budget_alerts:
+        for budget in Budget.query.filter_by(user_id=user_id).order_by(Budget.id.desc()).all():
+            spent, limit = spent_for_budget(budget, user_id, today)
+            row = budget_row(budget, spent, limit, currency)
+            if row["status"] != "On track":
+                budgets.append(row)
 
     goals = []
     for goal in Goal.query.filter_by(user_id=user_id, archived=False).order_by(Goal.id.desc()).all():

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from datetime import timedelta
 
-from flask import Flask, g, jsonify, render_template, session
+from flask import Flask, g, jsonify, render_template
 from sqlalchemy import text
 from .extensions import csrf, db, limiter, migrate
 from .services.finance import account_today, money
@@ -67,11 +67,6 @@ def create_app(test_config=None):
     register_goals(app)
     register_reports(app)
     register_settings(app)
-
-    @app.before_request
-    def refresh_current_user():
-        if "user_id" in session:
-            session.permanent = True
 
     @app.errorhandler(404)
     def not_found(error):

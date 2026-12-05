@@ -1,13 +1,15 @@
 from datetime import timedelta
 
 from flask import current_app, flash, redirect, render_template, request, session, url_for
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..extensions import db
 from ..extensions import limiter
 from ..models import User
 from ..services.audit import record_action
-from .security import make_token, password_error, read_token
+from ..services.profile import profile_identity
+from .security import make_token, password_error, read_token, refresh_login, stamp_matches
 
 
 def register(app):
@@ -23,9 +25,9 @@ def register(app):
                 db.session.commit()
                 flash("Invalid email or password.")
                 return render_template("login.html"), 401
-            session["user_id"] = user.id
-            session["user_name"] = user.name
-            session.permanent = True
+            session.clear()
+            refresh_login(user)
+            session.permanent = request.form.get("remember") == "on"
             record_action(user.id, "login")
             db.session.commit()
             return redirect(url_for("dashboard"))
@@ -39,8 +41,10 @@ def register(app):
             email = request.form.get("email", "").strip().lower()
             password = request.form.get("password", "")
             confirm_password = request.form.get("confirm_password", "")
-            if not name or not email or not password:
-                flash("Please complete all required fields.")
+            try:
+                name, email = profile_identity(name, email)
+            except ValueError as error:
+                flash(str(error))
                 return render_template("register.html"), 400
             if password != confirm_password:
                 flash("Passwords do not match.")
@@ -56,18 +60,22 @@ def register(app):
                 email=email,
                 password_hash=generate_password_hash(password),
             )
-            db.session.add(user)
-            db.session.commit()
-            record_action(user.id, "account_created")
-            db.session.commit()
-            session["user_id"] = user.id
-            session["user_name"] = user.name
-            session.permanent = True
+            try:
+                db.session.add(user)
+                db.session.flush()
+                record_action(user.id, "account_created")
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                flash("An account with that email already exists.")
+                return render_template("register.html"), 409
+            session.clear()
+            refresh_login(user)
             if current_app.config.get("ENV") == "development":
                 verification_token = make_token("email-verification", user)
                 flash(
-                    f"Development verification link: "
-                    f"{url_for('verify_email', token=verification_token, _external=True)}"
+                    url_for("verify_email", token=verification_token),
+                    "development_verify",
                 )
             return redirect(url_for("dashboard"))
         return render_template("register.html")
@@ -79,22 +87,23 @@ def register(app):
 
     @app.route("/forgot-password", methods=["GET", "POST"])
     def forgot_password():
-        token = None
         if request.method == "POST":
             email = request.form.get("email", "").strip().lower()
             user = User.query.filter_by(email=email).first()
-            if user:
-                token = make_token("password-reset", user)
-                if current_app.config.get("ENV") == "development":
-                    flash(f"Development reset link: {url_for('reset_password', token=token, _external=True)}")
-            flash("If an account exists for that email, reset instructions are available.")
+            if current_app.config.get("ENV") == "development":
+                if user:
+                    token = make_token("password-reset", user)
+                    flash(url_for("reset_password", token=token), "development_reset")
+                flash("Local password reset is available for registered accounts.")
+            else:
+                flash("Email delivery is unavailable. Contact the app administrator for account recovery.")
         return render_template("forgot_password.html")
 
     @app.route("/reset-password/<token>", methods=["GET", "POST"])
     def reset_password(token):
         payload = read_token("password-reset", token)
         user = db.session.get(User, payload["user_id"]) if payload else None
-        if not user or payload["version"] != user.reset_token_version:
+        if not user or not stamp_matches(user, payload.get("stamp")):
             flash("That password reset link is invalid or expired.")
             return redirect(url_for("forgot_password"))
         if request.method == "POST":
@@ -107,7 +116,9 @@ def register(app):
                 return render_template("reset_password.html")
             user.password_hash = generate_password_hash(password)
             user.reset_token_version += 1
+            record_action(user.id, "password_reset")
             db.session.commit()
+            session.clear()
             flash("Your password has been updated. Please log in.")
             return redirect(url_for("login"))
         return render_template("reset_password.html")
@@ -116,7 +127,7 @@ def register(app):
     def verify_email(token):
         payload = read_token("email-verification", token, max_age=timedelta(days=2).total_seconds())
         user = db.session.get(User, payload["user_id"]) if payload else None
-        if not user:
+        if not user or not stamp_matches(user, payload.get("stamp")):
             flash("That verification link is invalid or expired.")
         else:
             user.email_verified = True

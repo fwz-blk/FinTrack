@@ -5,7 +5,7 @@
 <section class="content">
   <div class="page-head"><div><h2>Dashboard</h2><p>Overview of your money — {{ period_label }}</p></div><form class="d-flex flex-wrap gap-2 align-items-center justify-content-end" method="get" action="{{ url_for('dashboard') }}"><select class="field" name="period" style="width:160px" onchange="this.form.elements.start.value = this.form.elements.end.value = ''; this.form.submit()" aria-label="Dashboard time period">{% for value, label in [("this_week", "Current week"), ("this_month", "Current month"), ("this_year", "This year"), ("all_time", "All time")] %}<option value="{{ value }}" {% if selected_period == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><input class="field" type="date" name="start" value="{{ start_value }}" aria-label="Start date"><input class="field" type="date" name="end" value="{{ end_value }}" aria-label="End date"><button class="btn" type="submit">Apply</button></form></div>
   <div class="cards four">{% for label, value, change, tone in [("Net Cash Flow", totals.balance, "selected period", ""), ("Income", totals.income, "selected period", ""), ("Expenses", totals.expenses, "selected period", "red"), ("Savings Rate", totals.savings_rate, "income saved", "")] %}<article class="card metric {{ tone }}"><span class="label">{{ label }}</span><strong>{{ value }}</strong><small>{{ change }}</small></article>{% endfor %}</div>
-  <article class="card section"><h3>Upcoming bills <a class="muted" style="float:right" href="{{ url_for('bills') }}">Manage →</a></h3>{% for bill in upcoming_bills[:5] %}<p><b>{{ bill.name }}</b><span style="float:right">{{ money(bill.amount) }} · {{ bill.due_date.strftime('%d %b') }}</span>{% if bill.paid %}<small class="muted"> Paid</small>{% elif bill.due_date < today %}<small class="amount expense"> Overdue</small>{% else %}<small class="muted"> Upcoming</small>{% endif %}</p>{% else %}<p class="muted">No upcoming bills.</p>{% endfor %}</article>
+  {% if show_bill_reminders %}<article class="card section"><h3>Upcoming bills <a class="muted" style="float:right" href="{{ url_for('bills') }}">Manage →</a></h3>{% for bill in upcoming_bills[:5] %}<p><b>{{ bill.name }}</b><span style="float:right">{{ money(bill.amount) }} · {{ bill.due_date.strftime('%d %b') }}</span>{% if bill.paid %}<small class="muted"> Paid</small>{% elif bill.due_date < today %}<small class="amount expense"> Overdue</small>{% else %}<small class="muted"> Upcoming</small>{% endif %}</p>{% else %}<p class="muted">No upcoming bills.</p>{% endfor %}</article>{% endif %}
   {% if not has_data %}<article class="card"><h3>No transactions in this period</h3><p class="muted">Add an income or expense to see your financial insights here.</p><a class="btn" href="{{ url_for('transactions') }}">Add a transaction</a></article>{% endif %}
   <div class="grid-2">
     <article class="card">
@@ -34,7 +34,8 @@
       {% endfor %}
     </article>
   </div>
-  <div class="grid-2"><article class="card table-card"><h3>Recent Transactions <a class="muted" style="float:right" href="{{ url_for('transactions') }}">View all →</a></h3>{% if transactions %}<table class="transactions"><tbody>{% for t in transactions[:4] %}<tr><td>{{ t.type }}</td><td><b>{{ t.note or t.category }}</b><br><small class="muted">{{ t.date_display }}</small></td><td class="amount {{ t.kind }}">{{ t.amount_display }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">Your recent transactions will appear here.</p>{% endif %}</article><article class="card">
+  <div class="grid-2"><article class="card table-card"><h3>Recent Transactions <a class="muted" style="float:right" href="{{ url_for('transactions') }}">View all →</a></h3>{% if transactions %}<table class="transactions"><tbody>{% for t in transactions[:4] %}<tr><td>{{ t.type }}</td><td><b>{{ t.note or t.category }}</b><br><small class="muted">{{ t.date_display }}</small></td><td class="amount {{ t.kind }}">{{ t.amount_display }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">Your recent transactions will appear here.</p>{% endif %}</article>{% if show_budget_alerts or goal_progress %}<article class="card">
+      {% if show_budget_alerts %}
       <h3>Budget Alerts <a class="muted" href="{{ url_for('budgets') }}">View budgets →</a></h3>
       <p class="muted">Current budget periods</p>
       {% for item in budget_warnings %}
@@ -46,6 +47,7 @@
       {% else %}
       <p class="muted">No budgets are near their warning threshold.</p>
       {% endfor %}
+      {% endif %}
       {% if goal_progress %}
       <h3>Goal Progress <a class="muted" href="{{ url_for('goals') }}">View goals →</a></h3>
       {% for goal in goal_progress %}
@@ -56,7 +58,7 @@
       </div>
       {% endfor %}
       {% endif %}
-    </article>
+    </article>{% endif %}
   </div>
 </section>
 {% endblock %}

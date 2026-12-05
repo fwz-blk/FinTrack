@@ -16,6 +16,7 @@ def register(app):
             abort(400, description=str(error))
         user = g.current_user
         today = account_today(user.timezone)
+        preferences = user.preferences or {}
         dashboard = calculate_dashboard(
             user.id,
             currency=user.currency,
@@ -23,11 +24,14 @@ def register(app):
             start=start,
             end=end,
             today=today,
+            show_budget_alerts=preferences.get("budget_alerts", True),
         )
         return render_template(
             "dashboard.html",
             **dashboard,
-            upcoming_bills=upcoming_bills(user.id, today),
+            upcoming_bills=upcoming_bills(user.id, today) if preferences.get("notifications", True) else [],
+            show_bill_reminders=preferences.get("notifications", True),
+            show_budget_alerts=preferences.get("budget_alerts", True),
             selected_period=dashboard["period"],
             start_value=start.isoformat() if start else "",
             end_value=end.isoformat() if end else "",

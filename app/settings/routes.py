@@ -1,81 +1,94 @@
 import json
+from secrets import token_urlsafe
+from shutil import rmtree
 from datetime import datetime, timezone
 
-from flask import Response, flash, redirect, render_template, request, session, url_for
+from flask import Response, current_app, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth.decorators import login_required
-from ..auth.security import password_error
+from ..auth.security import password_error, refresh_login
 from ..extensions import db
-from ..models import User
 from ..services.audit import record_action
-from ..services.finance import preferences_values
+from ..services.profile import profile_data, update_profile
+from ..services.transactions import attachment_directory
 
 
 def _account_export(user):
     return {
-        "profile": {
-            "name": user.name,
-            "email": user.email,
-            "currency": user.currency,
-            "timezone": user.timezone,
-            "preferences": user.preferences or {},
-        },
+        "profile": profile_data(user),
         "transactions": [
             {
-                "date": item.date.isoformat(),
-                "type": item.transaction_type,
-                "amount": str(item.amount),
-                "category": item.category,
-                "account": item.account,
-                "note": item.note,
+                "id": item.id, "date": item.date.isoformat(), "type": item.transaction_type,
+                "amount": str(item.amount), "category": item.category, "account": item.account,
+                "note": item.note, "recurring": item.recurring, "bill_id": item.bill_id,
+                "has_receipt": bool(item.attachment_filename),
             }
             for item in user.transactions
         ],
         "budgets": [
-            {"name": item.name, "amount": str(item.amount), "category": item.category, "period": item.period}
+            {
+                "name": item.name, "amount": str(item.amount), "category": item.category,
+                "period": item.period, "warning_threshold": item.warning_threshold,
+                "rollover": item.rollover,
+            }
             for item in user.budgets
         ],
         "goals": [
-            {"name": item.name, "target_amount": str(item.target_amount), "saved_amount": str(item.saved_amount)}
+            {
+                "name": item.name, "target_amount": str(item.target_amount),
+                "saved_amount": str(item.saved_amount), "archived": item.archived,
+                "deadline": item.deadline.isoformat() if item.deadline else None,
+                "contributions": [
+                    {
+                        "amount": str(entry.amount), "date": entry.date.isoformat(),
+                        "note": entry.note, "transaction_id": entry.transaction_id,
+                    }
+                    for entry in item.contributions
+                ],
+            }
             for item in user.goals
         ],
+        "bills": [
+            {
+                "id": item.id, "name": item.name, "amount": str(item.amount),
+                "due_date": item.due_date.isoformat(), "recurrence": item.recurrence,
+                "category": item.category, "account": item.account, "paid": item.paid,
+                "anchor_day": item.anchor_day,
+            }
+            for item in user.bills
+        ],
+        "categories": sorted(item.name for item in user.categories),
+        "accounts": sorted(item.name for item in user.accounts),
         "exported_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def _clear_receipts(user_id):
+    try:
+        rmtree(attachment_directory(user_id))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        current_app.logger.exception("Could not remove account receipts")
+        flash("Account data was removed, but the receipt files need administrator cleanup.")
 
 
 def register(app):
     @app.route("/settings", methods=["GET", "POST"])
     @login_required
     def settings():
-        user = db.get_or_404(User, session["user_id"])
+        user = g.current_user
         if request.method == "POST":
             action = request.form.get("action", "profile")
             if action == "profile":
-                name = request.form.get("name", "").strip()
-                email = request.form.get("email", "").strip().lower()
-                if not name or not email:
-                    flash("Name and email are required.")
-                    return redirect(url_for("settings", tab="profile"))
-                if User.query.filter(User.email == email, User.id != user.id).first():
-                    flash("That email is already in use.")
-                    return redirect(url_for("settings", tab="profile"))
                 try:
-                    currency, timezone_name = preferences_values(
-                        request.form.get("currency", user.currency),
-                        request.form.get("timezone", user.timezone),
-                    )
+                    update_profile(user, request.form)
                 except ValueError as error:
                     flash(str(error))
-                    return redirect(url_for("settings", tab="profile"))
-                user.name = name
-                user.email = email
-                user.currency = currency
-                user.timezone = timezone_name
-                user.avatar_url = request.form.get("avatar_url", "").strip() or None
-                session["user_name"] = name
-                record_action(user.id, "profile_updated")
-                flash("Profile saved.")
+                else:
+                    refresh_login(user)
+                    flash("Profile saved.")
             elif action == "password":
                 current = request.form.get("current_password", "")
                 new_password = request.form.get("new_password", "")
@@ -88,41 +101,49 @@ def register(app):
                 else:
                     user.password_hash = generate_password_hash(new_password)
                     user.reset_token_version += 1
+                    refresh_login(user)
                     record_action(user.id, "password_changed")
                     flash("Password changed.")
             elif action == "preferences":
-                user.preferences = {
+                update_profile(user, {"preferences": {
                     "notifications": request.form.get("notifications") == "on",
                     "budget_alerts": request.form.get("budget_alerts") == "on",
-                }
-                record_action(user.id, "preferences_updated")
+                }})
                 flash("Preferences saved.")
             elif action == "anonymize":
                 if request.form.get("confirmation") != "ANONYMIZE":
                     flash("Type ANONYMIZE to remove your financial data.")
                 else:
+                    user_id = user.id
                     user.name = "Deleted User"
-                    user.email = f"deleted-{user.id}@example.invalid"
+                    user.email = f"deleted-{user_id}-{token_urlsafe(12)}@example.invalid"
                     user.avatar_url = None
+                    user.email_verified = False
                     user.preferences = {}
+                    user.password_hash = generate_password_hash(token_urlsafe(32))
+                    user.reset_token_version += 1
+                    user.goal_contributions.clear()
                     user.transactions.clear()
                     user.budgets.clear()
                     user.goals.clear()
+                    user.bills.clear()
                     user.categories.clear()
                     user.accounts.clear()
-                    record_action(user.id, "data_anonymized")
+                    user.audit_logs.clear()
                     db.session.commit()
                     session.clear()
                     flash("Your financial data was removed and your account was anonymized.")
+                    _clear_receipts(user_id)
                     return redirect(url_for("landing"))
             elif action == "delete":
                 if request.form.get("confirmation") != "DELETE":
                     flash("Type DELETE to permanently delete your account.")
                 else:
-                    record_action(user.id, "account_deleted")
+                    user_id = user.id
                     db.session.delete(user)
                     db.session.commit()
                     session.clear()
+                    _clear_receipts(user_id)
                     return redirect(url_for("landing"))
             db.session.commit()
             return redirect(url_for("settings", tab=action if action in {"profile", "password", "preferences"} else "profile"))
@@ -136,7 +157,7 @@ def register(app):
     @app.get("/settings/export")
     @login_required
     def settings_export():
-        user = db.get_or_404(User, session["user_id"])
+        user = g.current_user
         record_action(user.id, "account_exported")
         db.session.commit()
         return Response(

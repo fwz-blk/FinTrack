@@ -1,16 +1,19 @@
 from decimal import Decimal
 
-from flask import Blueprint, jsonify, render_template, request, session
+from flask import Blueprint, jsonify, render_template, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from ..auth.decorators import load_current_user
+from ..auth.security import refresh_login
 from ..extensions import db
-from ..models import Bill, Budget, Goal, Transaction, User
+from ..models import Bill, Budget, Goal, Transaction
 from ..services.bills import advance_bill, bill_values, save_bill, set_bill_paid
 from ..services.budgets import budget_values, spent_for_budget
 from ..services.goals import add_contribution, goal_values
+from ..services.profile import profile_data, update_profile
 from ..services.presenters import budget_row, goal_row
 from ..services.dashboard import calculate_dashboard
-from ..services.finance import account_today, custom_dates, parse_date, preferences_values
+from ..services.finance import account_today, custom_dates, parse_date
 from ..services.reports import build_report
 from ..services.transactions import (
     TransactionError, delete_transactions, save_transaction, transaction_query, transaction_values,
@@ -22,13 +25,6 @@ api = Blueprint("api", __name__, url_prefix="/api/v1")
 
 def _response(data=None, errors=None, meta=None, status=200):
     return jsonify({"data": data, "errors": errors or {}, "meta": meta or {}}), status
-
-
-def _require_user():
-    user_id = session.get("user_id")
-    if not user_id:
-        return None, _response(errors={"authentication": "Login required."}, status=401)
-    return db.session.get(User, user_id), None
 
 
 def _transaction_data(item):
@@ -92,9 +88,9 @@ def _bill_data(item):
 
 @api.before_request
 def authenticate_api():
-    user, error = _require_user()
-    if error:
-        return error
+    user = load_current_user()
+    if user is None:
+        return _response(errors={"authentication": "Login required."}, status=401)
     request.current_user = user
 
 
@@ -286,6 +282,7 @@ def api_dashboard():
     data = calculate_dashboard(
         user.id, currency=user.currency, period=request.args.get("period", "this_month"),
         start=start, end=end, today=account_today(user.timezone),
+        show_budget_alerts=(user.preferences or {}).get("budget_alerts", True),
     )
     data.pop("transactions", None)
     # Preserve the JSON number types used by existing chart clients.
@@ -340,27 +337,18 @@ def api_reports():
 
 @api.get("/settings")
 def api_settings():
-    user = request.current_user
-    return _response({"name": user.name, "email": user.email, "currency": user.currency, "timezone": user.timezone, "preferences": user.preferences or {}})
+    return _response(profile_data(request.current_user))
 
 
 @api.patch("/settings")
 def update_settings():
-    data = request.get_json(silent=True) or {}
     user = request.current_user
     try:
-        currency, timezone = preferences_values(
-            data.get("currency", user.currency), data.get("timezone", user.timezone)
-        )
+        update_profile(user, request.get_json(silent=True))
     except ValueError as error:
-        return _response(errors={"preferences": str(error)}, status=422)
-    user.currency = currency
-    user.timezone = timezone
-    for key in ("name", "email", "avatar_url", "preferences"):
-        if key in data:
-            setattr(user, key, data[key])
-    db.session.commit()
-    return _response({"name": user.name, "email": user.email, "currency": user.currency, "timezone": user.timezone, "preferences": user.preferences or {}})
+        return _response(errors={"profile": str(error)}, status=422)
+    refresh_login(user)
+    return _response(profile_data(user))
 
 
 def register(app):

@@ -629,3 +629,65 @@ def test_goal_links_do_not_duplicate_transactions_and_survive_deletion(client, a
         contribution = GoalContribution.query.one()
         assert contribution.transaction_id is None
         assert str(contribution.amount) == "50.00"
+
+
+def test_account_preferences_exports_and_session_revocation(client, app, tmp_path):
+    app.config["TRANSACTION_UPLOAD_ROOT"] = tmp_path / "receipts"
+    register_user(client, email="account@example.com")
+    other_session = app.test_client()
+    assert other_session.post("/login", data={
+        "email": "account@example.com", "password": "Password1",
+    }).status_code == 302
+
+    today = date.today().isoformat()
+    assert client.post("/api/v1/bills", json={
+        "name": "Internet", "category": "Utilities", "account": "Bank",
+        "due_date": today, "amount": "25",
+    }).status_code == 201
+    assert client.post("/transactions", data={
+        "transaction_type": "expense", "amount": "20", "date": today,
+        "category": "Food", "account": "Bank", "attachment": (io.BytesIO(b"receipt"), "receipt.pdf"),
+    }).status_code == 302
+    assert client.post("/api/v1/budgets", json={
+        "name": "Food", "category": "Food", "amount": "10",
+    }).status_code == 201
+    goal = client.post("/api/v1/goals", json={"name": "Reserve", "target_amount": "500"}).json["data"]
+    assert client.post(f"/api/v1/goals/{goal['id']}/contributions", json={
+        "amount": "30", "date": today,
+    }).status_code == 201
+
+    assert b"Upcoming bills" in client.get("/dashboard").data
+    assert client.get("/api/v1/dashboard").json["data"]["budget_warnings"]
+    result = client.patch("/api/v1/settings", json={
+        "email": "updated@example.com", "preferences": {"budget_alerts": False, "notifications": False},
+    })
+    assert result.status_code == 200
+    assert other_session.get("/api/v1/settings").status_code == 401
+    assert b"Upcoming bills" not in client.get("/dashboard").data
+    assert client.get("/api/v1/dashboard").json["data"]["budget_warnings"] == []
+    assert b"Over budget" in client.get("/budgets").data
+    export = client.get("/settings/export").json
+    assert export["bills"][0]["name"] == "Internet"
+    assert export["transactions"][0]["has_receipt"] is True
+    assert export["goals"][0]["contributions"][0]["amount"] == "30.00"
+
+    assert client.post("/settings", data={"action": "anonymize", "confirmation": "ANONYMIZE"}).status_code == 302
+    assert client.get("/api/v1/settings").status_code == 401
+    assert not list(app.config["TRANSACTION_UPLOAD_ROOT"].glob("*/*"))
+    with app.app_context():
+        assert Bill.query.count() == GoalContribution.query.count() == Transaction.query.count() == 0
+
+
+def test_local_password_reset_link_is_single_use_and_revokes_sessions(client, app):
+    import re
+
+    register_user(client, email="reset@example.com")
+    recovery = app.test_client()
+    response = recovery.post("/forgot-password", data={"email": "reset@example.com"})
+    link = re.search(r'href="(/reset-password/[^"]+)">Open local reset link', response.get_data(as_text=True))[1]
+    assert recovery.get(link).status_code == 200
+    assert recovery.post(link, data={
+        "password": "NewPassword2", "confirm_password": "NewPassword2",
+    }).location == "/login"
+    assert recovery.get(link).location == "/forgot-password"
+    assert client.get("/api/v1/settings").status_code == 401
